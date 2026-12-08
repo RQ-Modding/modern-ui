@@ -35,6 +35,10 @@
 -- open it takes the mouse and the keys, and Modern UI's other pieces take none. Agents find the
 -- button as menu, and while the card is open its entries: system, vault, trivia, and SYSTEM's rows
 -- suspend-save, load, config, backlog, web, mods, title-screen and quit.
+--
+-- Since 0.11.0 the button stands where the layout puts it (layout.lua), at its size and its opacity
+-- at rest: the card opens under it in the frame's top half and over it in the bottom half, on its
+-- outer edge, and the legend and the "+N" stand on the side toward the frame's middle.
 
 local N = {}
 
@@ -47,6 +51,7 @@ local map = require("map")
 local drawer = require("drawer")
 local modal = require("modal")
 local trans = require("trans")
+local layout = require("layout")
 
 local function yes(v)
   return v == true or v == 1
@@ -75,16 +80,28 @@ local function ease(k)
   return 1 - u * u * u / 2
 end
 
--- ---- Sizes, in design pixels (the screen's at 1024 by 768); the pictures at twice that ----
+-- ---- Sizes, in design pixels (the screen's at 1024 by 768 at size 1); the pictures at twice that ----
+--
+-- Since 0.11.0 the layout gives the button's box and a size: every design length is that many times
+-- on the screen, and the pictures are composed at K = 2 times the size, so they stay one to one in
+-- HD mode. The places below are the default layout's until start() reads the layout.
 
-local K = 2
+local K = 2                                     -- composed pixels a design pixel: twice the size
+local GK = 2                                    -- the glows' and the shadow's at every size (0.11.0)
+local SC = 1                                    -- the layout's size (0.11.0)
+local REST = 1                                  -- the opacity at rest (0.11.0)
+local HIDDEN = false   -- hidden by the layout: no button, the card still opened by Esc
+local BOX, SIDE = nil, nil                      -- the layout's box and side at start, for the Lab
 local Z = 300                                   -- "cards"
-local BTN_X, BTN_Y, BTN_W, BTN_H = 917, 12, 34, 34
+local BTN_X, BTN_Y, BTN_W, BTN_H = 917, 12, 34, 34   -- the button (0.11.0: the layout's box)
 local BTN_CX, BTN_CY = BTN_X + BTN_W / 2, BTN_Y + BTN_H / 2
+local LEFT, LOW = false, false                  -- the button in the frame's left half, its bottom half
 local LINE = 2                                  -- the card's double line, its 6 pixels drawn in 2
 local GM = 12                                   -- room round the button for its glows
-local CX, CY, CW = 663, 50, 288                 -- the card, its right edge under the button's
-local IX, IY, IW = CX + 12, CY + 12, 264        -- its inside
+local CW, IW = 288, 264                         -- the card and its inside, 12 in
+-- the card's left and its top, or its foot when it stands over the button and grows up (0.11.0):
+-- its right edge under the button's and its top at 50 by default
+local CARD_X, CARD_A, CARD_UP = 663, 50, false
 local ROW_H = 34                                -- SYSTEM, the Vault and Trivia
 local SUB_X, SUB_W, SUB_ROW = 10, 248, 22       -- SYSTEM's rows
 local SLIDE = 8                                 -- the card comes down this far as it opens
@@ -95,6 +112,7 @@ local TIP_W, TIP_TAIL, TIP_TX, TIP_TW, TIP_TOP = 212, 10, 11, 191, 29.5
 local TIP_X = BTN_X - 2 - TIP_TAIL - TIP_W      -- the legend, its tail's tip 2 pixels left of the button
 local TIP_SLIDE = 6
 local PLUS_R, PLUS_Y, PLUS_RISE = BTN_X - 6, 19, 6   -- the "+N": its right edge, its top, its rise
+local PLUS_L = BTN_X + BTN_W + 6                -- its left edge right of the button (0.11.0)
 local NEW_W, NEW_H = 28, 17                     -- the game's NEW (20000)
 local NEW_X, NEW_Y = BTN_X + 3, BTN_Y + 27
 local GLINT_R = 18
@@ -169,7 +187,8 @@ local function lay(sk, sub_h)
   L.subH = r(sub_h * sk)
   L.vault = ROW_H + L.subH
   L.trivia = L.vault + ROW_H
-  local e = L.trivia + ROW_H
+  L.layout = L.trivia + ROW_H                   -- Edit layout (0.13.0)
+  local e = L.layout + ROW_H
   L.low = e
   L.sep1 = e + 3
   L.money = e + 8
@@ -187,10 +206,11 @@ end
 local OFF_A = 115                               -- an entry that does nothing now: .45
 local pics = {}
 local composed = 0
-local P, sub_picture, low_picture, plus_picture
+local P, sub_picture, low_picture, plus_picture, drop_pictures
 
 do
   local KEY = "modern-ui:menu-"
+  local BTN_SIZE = 34                             -- the button, square, in design pixels
   local EDGE = 0.6                                -- the text's black edge: a pixel of the picture at 2x
   local GREEN = { r = 164, g = 240, b = 82 }      -- #a4f052
   local LIME = { r = 108, g = 224, b = 12 }       -- #6ce00c
@@ -266,26 +286,30 @@ do
 
   -- The button: the card's marble in its line, SYSTEM's gear (10010's) in its middle.
   local function button_picture()
-    local cv = pic.new(BTN_X, BTN_Y, K)
-    cv:part(10110, { 174, 12, 124, 124 }, BTN_X + LINE, BTN_Y + LINE, BTN_W - 2 * LINE, BTN_H - 2 * LINE)
-    thin_line(cv, BTN_X, BTN_Y, BTN_W, BTN_H)
-    cv:part(10010, { 4, 3, 21, 20 }, BTN_X + 6.5, BTN_Y + 7, 21, 20)
-    return cv:make(KEY .. "button", BTN_W, BTN_H)
+    local b = BTN_SIZE
+    local cv = pic.new(0, 0, K)
+    cv:part(10110, { 174, 12, 124, 124 }, LINE, LINE, b - 2 * LINE, b - 2 * LINE)
+    thin_line(cv, 0, 0, b, b)
+    cv:part(10010, { 4, 3, 21, 20 }, 6.5, 7, 21, 20)
+    return cv:make(KEY .. "button", b, b)
   end
 
   -- A glow round the button; with `ring`, a line a pixel wide just outside it and the glow past that.
+  -- At K 2 at every size, stretched (0.11.0): a glow is many rings, and a larger K passes the 256
+  -- layers a picture takes.
   local function button_glow(key, glows, ring)
     local layers = {}
-    local bx, by, bw, bh = GM * K, GM * K, BTN_W * K, BTN_H * K
+    local b = BTN_SIZE
+    local bx, by, bw, bh = GM * GK, GM * GK, b * GK, b * GK
     if ring then
-      pic.glow_rings(layers, bx - K, by - K, bw + 2 * K, bh + 2 * K, glows, 1)
-      for d = 1, K do
+      pic.glow_rings(layers, bx - GK, by - GK, bw + 2 * GK, bh + 2 * GK, glows, 1)
+      for d = 1, GK do
         pic.ring(layers, ring, bx - d, by - d, bw + 2 * d, bh + 2 * d)
       end
     else
       pic.glow_rings(layers, bx, by, bw, bh, glows, 1)
     end
-    return image.compose(KEY .. key, layers, { w = (BTN_W + 2 * GM) * K, h = (BTN_H + 2 * GM) * K })
+    return image.compose(KEY .. key, layers, { w = (b + 2 * GM) * GK, h = (b + 2 * GM) * GK })
   end
 
   -- The landing's glint: the mockup's radial gradient (rgba(255, 250, 210, .95) in the middle,
@@ -322,7 +346,7 @@ do
 
   -- SYSTEM's chevron: a triangle 6 by 9 pointing right, turned down as the rows open.
   local function chevron_picture()
-    local w, h = 6 * K, 9 * K
+    local w, h = r(6 * K), r(9 * K)
     local layers = {}
     for j = 0, h - 1 do
       local wj = w * (1 - abs(j + 0.5 - h / 2) / (h / 2))
@@ -343,7 +367,7 @@ do
   -- The entry under the mouse or the keys: the PARTY tab's light, from 20% at its left to 5% at its
   -- right, in a line at 35%.
   local function hot_picture(key, wd, ht)
-    local w, h = wd * K, ht * K
+    local w, h = r(wd * K), r(ht * K)
     local layers = {}
     local n = 27
     for i = 0, n - 1 do
@@ -352,15 +376,17 @@ do
       layers[#layers + 1] = { fill = { r = 255, g = 245, b = 100, a = r(a * 255) }, x = x0, y = 0,
         w = x1 - x0, h = h }
     end
-    pic.ring(layers, { r = 255, g = 245, b = 100, a = 89 }, 0, 0, w, h)
-    pic.ring(layers, { r = 255, g = 245, b = 100, a = 89 }, 1, 1, w - 2, h - 2)
+    -- the line a design pixel wide at any size
+    for d = 0, max(1, r(K)) - 1 do
+      pic.ring(layers, { r = 255, g = 245, b = 100, a = 89 }, d, d, w - 2 * d, h - 2 * d)
+    end
     return image.compose(KEY .. key, layers, { w = w, h = h })
   end
 
   -- The numbers' box, black, its right end cut on a slant 5 pixels across (the mockup's clip-path).
   local function box_picture(key, w, h)
-    local bw, bh = w * K, h * K
-    local s = 5 * K
+    local bw, bh = r(w * K), r(h * K)
+    local s = r(5 * K)
     local layers = { { fill = BLACK, x = 0, y = 0, w = bw - s, h = bh } }
     for j = 0, bh - 1 do
       local right = bw - s * (j + 0.5) / bh
@@ -389,32 +415,59 @@ do
     return cv:make(KEY .. "row-" .. m.id, IW, ROW_H)
   end
 
-  -- The card's shadow (0 4px 14px rgba(0, 0, 0, .6)) round a box 2 pixels high: its top rows, one
-  -- row of its sides stretched down the card, and its bottom rows.
-  local function shadow_picture()
-    local layers = {}
-    local R = SH_R * K
-    pic.glow_rings(layers, R, R, CW * K, 2 * K, { { color = { r = 0, g = 0, b = 0 }, a = 0.6, sigma = 7 * K } },
-      1)
-    return image.compose(KEY .. "shadow", layers, { w = SH_W * K, h = (2 * SH_R + 2) * K })
+  -- Edit layout's row (0.13.0): four boxes for the HUD's pieces, its name and its line.
+  local function layout_row_picture()
+    local cv = pic.new(0, 0, K)
+    local line = { r = GOLD.r, g = GOLD.g, b = GOLD.b, a = 255 }
+    local inner = { r = GOLD.r, g = GOLD.g, b = GOLD.b, a = 64 }
+    for _, b in ipairs({ { 0, 0, 9, 6 }, { 12, 0, 9, 6 }, { 0, 9, 5, 12 }, { 8, 15, 13, 6 } }) do
+      local x, y, w, h = 8 + b[1], 6.5 + b[2], b[3], b[4]
+      cv:fill(x, y, w, h, line)
+      cv:fill(x + 1.5, y + 1.5, w - 3, h - 3, inner)
+    end
+    cv:text("Edit layout", 36, 9, 74, 16, NAME_ST)
+    local tx, tw = 114, IW - 114 - 6
+    local lines = wrap(cv, "Move and size the HUD.", tw, LG_ST)
+    local top = 4 + (26 - 13 * #lines) / 2
+    for i, ln in ipairs(lines) do
+      cv:text(ln, tx, top + 13 * (i - 1), tw, 13, LG_ST)
+    end
+    return cv:make(KEY .. "row-layout", IW, ROW_H)
   end
 
-  -- The button's legend in the navy balloon, its tail toward the button.
+  -- The card's shadow (0 4px 14px rgba(0, 0, 0, .6)) round a box 2 pixels high: its top rows, one
+  -- row of its sides stretched down the card, and its bottom rows. At K 2 at every size, stretched
+  -- (0.11.0): at a larger K its rings pass the 256 layers a picture takes.
+  local function shadow_picture()
+    local layers = {}
+    local R = SH_R * GK
+    pic.glow_rings(layers, R, R, CW * GK, 2 * GK, { { color = { r = 0, g = 0, b = 0 }, a = 0.6,
+      sigma = 7 * GK } }, 1)
+    return image.compose(KEY .. "shadow", layers, { w = SH_W * GK, h = (2 * SH_R + 2) * GK })
+  end
+
+  -- The button's legend in the navy balloon, its tail toward the button: at the balloon's right, or,
+  -- with the button in the frame's left half, at its left (0.11.0).
   local function legend_picture()
     local cv = pic.new(0, 0, K)
     local lines = wrap(cv, LEGEND, TIP_TW, TEXT_ST)
     local h = 27 + 14 * #lines + 8
-    cv:nine(pic.navy(), { 0, 0, 260, 80 }, { 14, 14, 14, 14 }, 0, 0, TIP_W, h, 1)
+    local bx = LEFT and TIP_TAIL or 0               -- the balloon's left
+    cv:nine(pic.navy(), { 0, 0, 260, 80 }, { 14, 14, 14, 14 }, bx, 0, TIP_W, h, 1)
     local tw = cv:text_width("Menu", TITLE_ST) or 32
-    cv:text("Menu", TIP_TX, 8, tw + 2, 16, TITLE_ST)
-    key_cap(cv, TIP_TX + tw + 6, 9, "Esc")
+    cv:text("Menu", bx + TIP_TX, 8, tw + 2, 16, TITLE_ST)
+    key_cap(cv, bx + TIP_TX + tw + 6, 9, "Esc")
     for i, ln in ipairs(lines) do
-      cv:text(ln, TIP_TX, 27 + 14 * (i - 1), TIP_TW, 14, TEXT_ST)
+      cv:text(ln, bx + TIP_TX, 27 + 14 * (i - 1), TIP_TW, 14, TEXT_ST)
     end
-    -- the tail, its tip at the balloon's right 10 pixels out, 29.5 under its top: the game's tail's
-    -- columns in the other order
+    -- the tail, its tip 10 pixels out of the balloon, 29.5 under its top: at the right the game's
+    -- tail's columns in the other order, at the left in their own (the game's tail points left)
     for j = 0, 13 do
-      cv:part(10297, { 13 - j, 43, 1, 19 }, TIP_W + TIP_TAIL - 14 + j, 16, 1, 19)
+      if LEFT then
+        cv:part(10297, { j, 43, 1, 19 }, j, 16, 1, 19)
+      else
+        cv:part(10297, { 13 - j, 43, 1, 19 }, TIP_W + TIP_TAIL - 14 + j, 16, 1, 19)
+      end
     end
     pics.legend_h = h
     return cv:make(KEY .. "legend", TIP_W + TIP_TAIL, h)
@@ -423,9 +476,9 @@ do
   local MAKE = {
     button = button_picture,
     -- under the mouse 0 0 3px rgba(255, 214, 80, .9); open a line of #a4f052 and 0 0 7px at .75
-    glow_hot = function() return button_glow("glow-hot", { { color = GOLD, a = 0.9, sigma = 1.5 * K } }) end,
+    glow_hot = function() return button_glow("glow-hot", { { color = GOLD, a = 0.9, sigma = 1.5 * GK } }) end,
     glow_open = function()
-      return button_glow("glow-open", { { color = GREEN, a = 0.75, sigma = 3.5 * K } },
+      return button_glow("glow-open", { { color = GREEN, a = 0.75, sigma = 3.5 * GK } },
         { r = GREEN.r, g = GREEN.g, b = GREEN.b, a = 255 })
     end,
     glint = glint_picture,
@@ -437,6 +490,7 @@ do
     row_system = function() return row_picture(MAIN_BY.system) end,
     row_vault = function() return row_picture(MAIN_BY.vault) end,
     row_trivia = function() return row_picture(MAIN_BY.trivia) end,
+    row_layout = layout_row_picture,
     shadow = shadow_picture,
     legend = legend_picture,
   }
@@ -450,6 +504,19 @@ do
       composed = composed + 1
     end
     return cg
+  end
+
+  -- The glows, the glint and the shadow are the same at every size.
+  local SAME = { glow_hot = true, glow_open = true, glint = true, shadow = true }
+
+  -- The pictures of another size or side composed again at their next use (0.11.0), each under its
+  -- own key, so a sprite showing one keeps its number.
+  function drop_pictures()
+    for name in pairs(MAKE) do
+      if not SAME[name] then
+        pics[name] = nil
+      end
+    end
   end
 
   -- SYSTEM's rows: each one's icon (10051's, its green box kept; MODS on its green with RQ MOD's
@@ -744,7 +811,7 @@ local function new_sprite(cg, z, extra)
 end
 
 local CARD = { "sh_top", "sh_mid", "sh_bot", "marble", "f_tl", "f_top", "f_tr", "f_right", "f_br",
-  "f_bottom", "f_bl1", "f_bl2", "f_left", "hot", "t_system", "t_vault", "t_trivia", "sub", "low",
+  "f_bottom", "f_bl1", "f_bl2", "f_left", "hot", "t_system", "t_vault", "t_trivia", "t_layout", "sub", "low",
   "b_system", "b_vault", "b_trivia", "chevron", "new_row" }
 
 -- Made with the button's picture, each given its own at its first showing.
@@ -757,7 +824,8 @@ local function make_sprites()
     sh_top = at(Z + 10), sh_mid = at(Z + 10), sh_bot = at(Z + 10),
     marble = at(Z + 11),
     hot = at(Z + 12),
-    t_system = at(Z + 13), t_vault = at(Z + 13), t_trivia = at(Z + 13), sub = at(Z + 13), low = at(Z + 13),
+    t_system = at(Z + 13), t_vault = at(Z + 13), t_trivia = at(Z + 13), t_layout = at(Z + 13), sub = at(Z + 13),
+    low = at(Z + 13),
     b_system = at(Z + 14), b_vault = at(Z + 14), b_trivia = at(Z + 14),
     chevron = at(Z + 15), new_row = at(Z + 15),
     f_tl = at(Z + 16), f_top = at(Z + 16), f_tr = at(Z + 16), f_right = at(Z + 16), f_br = at(Z + 16),
@@ -919,7 +987,7 @@ end
 -- ---- The entries ----
 
 local function active(id)
-  if id == "system" then
+  if id == "system" or id == "layout" then
     return true
   end
   local rw = st.rows
@@ -945,6 +1013,7 @@ local function entries()
   end
   out[#out + 1] = "vault"
   out[#out + 1] = "trivia"
+  out[#out + 1] = "layout"
   return out
 end
 
@@ -979,16 +1048,41 @@ local function first_sub()
   return "system"
 end
 
+-- The card's top left on the screen for the rows' layout L, its slide `ty` in: its top stays, or
+-- its foot when it stands over the button and grows up (0.11.0).
+local function card_xy(L, ty)
+  if CARD_UP then
+    return CARD_X, CARD_A - (L.h + 24) * SC + ty
+  end
+  return CARD_X, CARD_A + ty
+end
+
+-- A box of the card's design pixels (from its top left at cx, cy) on the screen at the size, its
+-- edges on whole pixels of the pictures so that the card's parts meet at any size (0.11.0).
+local function on_card(cx, cy, dx, dy, dw, dh)
+  local x0, y0 = px(cx + dx * SC), px(cy + dy * SC)
+  return x0, y0, px(cx + (dx + dw) * SC) - x0, px(cy + (dy + dh) * SC) - y0
+end
+
+-- A sprite of the card on a box of its design pixels.
+local function card_part(name, cg, src, cx, cy, a, dx, dy, dw, dh)
+  local x, y, w, h = on_card(cx, cy, dx, dy, dw, dh)
+  put(name, { cg = cg, src = src, x = x, y = y, w = w, h = h, alpha = a, show = true })
+end
+
 -- An entry's place on the screen now (SYSTEM's rows only while shown whole), and whether it is a
 -- main row.
 local function entry_rect(id, L, ty)
   local m = MAIN_BY[id]
-  if m then
-    return IX, IY + L[id] + ty, IW, ROW_H, true
+  local cx, cy = card_xy(L, ty)
+  if m or id == "layout" then
+    local x, y, w, h = on_card(cx, cy, 12, 12 + L[id], IW, ROW_H)
+    return x, y, w, h, true
   end
   local it = st.sub_at and st.sub_at[id]
   if it and it.y + SUB_ROW <= L.subH then
-    return IX + SUB_X, IY + L.sub + it.y + ty, SUB_W, SUB_ROW, false
+    local x, y, w, h = on_card(cx, cy, 12 + SUB_X, 12 + L.sub + it.y, SUB_W, SUB_ROW)
+    return x, y, w, h, false
   end
   return nil
 end
@@ -1005,14 +1099,20 @@ local function hit(mx, my, L, ty, btn_live, card)
   if not card then
     return nil
   end
-  local cy = CY + ty
-  if not inside(mx, my, CX, cy, CW, L.h + 24) then
+  local cx, cy = card_xy(L, ty)
+  if not inside(mx, my, cx, cy, CW * SC, (L.h + 24) * SC) then
     return nil
   end
   for _, m in ipairs(MAIN) do
     local x, y, w, h = entry_rect(m.id, L, ty)
     if inside(mx, my, x, y, w, h) then
       return m.id
+    end
+  end
+  do
+    local x, y, w, h = entry_rect("layout", L, ty)
+    if inside(mx, my, x, y, w, h) then
+      return "layout"
     end
   end
   for _, it in ipairs(st.sub_list or {}) do
@@ -1102,6 +1202,11 @@ end
 local function act(id, now)
   if id == "system" then
     set_sys(not st.sys)
+  elseif id == "layout" then
+    -- the edit mode (edit.lua) in the card's place; it takes the input from here
+    close_menu(now, true)
+    st.edits = st.edits + 1
+    require("edit").open()
   else
     pick(id, now)
   end
@@ -1217,19 +1322,23 @@ end
 
 local GREY = { r = 153, g = 153, b = 153 }
 local NO_TINT = { r = 255, g = 255, b = 255 }
-local SH_TOP = { x = 0, y = 0, w = SH_W * K, h = SH_R * K }
-local SH_MID = { x = 0, y = SH_R * K, w = SH_W * K, h = 1 }
-local SH_BOT = { x = 0, y = (SH_R + 2) * K, w = SH_W * K, h = SH_R * K }
-local MARBLE = { x = 150, y = 12, w = 172, h = 124 }
-local F_TL = { x = 0, y = 0, w = 12, h = 12 }
-local F_TOP = { x = 12, y = 0, w = 310, h = 12 }
-local F_TR = { x = 322, y = 0, w = 12, h = 12 }
-local F_RIGHT = { x = 322, y = 12, w = 12, h = 146 }
-local F_BR = { x = 322, y = 158, w = 12, h = 12 }
-local F_BOTTOM = { x = 190, y = 158, w = 132, h = 12 }
-local F_BL1 = { x = 0, y = 158, w = 7, h = 12 }
-local F_BL2 = { x = 195, y = 158, w = 5, h = 12 }
-local F_LEFT = { x = 0, y = 12, w = 7, h = 146 }
+-- The parts of the card's shadow picture, and of its marble and frame (10110's), by sprite (one
+-- table since 0.11.0, for the main chunk's locals).
+local SRC = {
+  sh_top = { x = 0, y = 0, w = SH_W * GK, h = SH_R * GK },
+  sh_mid = { x = 0, y = SH_R * GK, w = SH_W * GK, h = 1 },
+  sh_bot = { x = 0, y = (SH_R + 2) * GK, w = SH_W * GK, h = SH_R * GK },
+  marble = { x = 150, y = 12, w = 172, h = 124 },
+  f_tl = { x = 0, y = 0, w = 12, h = 12 },
+  f_top = { x = 12, y = 0, w = 310, h = 12 },
+  f_tr = { x = 322, y = 0, w = 12, h = 12 },
+  f_right = { x = 322, y = 12, w = 12, h = 146 },
+  f_br = { x = 322, y = 158, w = 12, h = 12 },
+  f_bottom = { x = 190, y = 158, w = 132, h = 12 },
+  f_bl1 = { x = 0, y = 158, w = 7, h = 12 },
+  f_bl2 = { x = 195, y = 158, w = 5, h = 12 },
+  f_left = { x = 0, y = 12, w = 7, h = 146 },
+}
 local FACE = {}                                 -- a game button's face, made once each
 
 local function face_src(m, hot)
@@ -1242,12 +1351,12 @@ local function face_src(m, hot)
   return s
 end
 
-local SUB_SRC = {}
+local SUB_SRC = {}                              -- by height, at the size in use (start() empties it)
 
 local function sub_src(h)
   local s = SUB_SRC[h]
   if not s then
-    s = { x = 0, y = 0, w = IW * K, h = h * K }
+    s = { x = 0, y = 0, w = r(IW * K), h = r(h * K) }
     SUB_SRC[h] = s
   end
   return s
@@ -1386,7 +1495,8 @@ local function closed_input(now, down, press, m, btn_live, hud_on)
   st.hover = nil
   if press[27] and hud_on and not other_page() then
     st.held[27] = true
-    if map.shut() then
+    -- the area map asked only while the layout shows it (0.11.0): hidden, it is not started
+    if layout.shown("map") and map.shut() then
       st.map_shuts = st.map_shuts + 1
     else
       open_menu(now, key_mode() and "system" or nil)
@@ -1430,7 +1540,7 @@ local function frame()
       hide_all()
       st.shown_on = false
     end
-    st.show_k, st.open_k, st.sys_k, st.tip_k, st.tip_held = 0, 0, 0, 0, 0
+    st.show_k, st.open_k, st.sys_k, st.tip_k, st.tip_held, st.rest_k = 0, 0, 0, 0, 0, 0
     st.sys, st.cur, st.press, st.btn_hot, st.pick = false, nil, nil, false, nil
     st.dirty = true
     block_held(down)
@@ -1468,7 +1578,7 @@ local function frame()
     st.show_k = want > st.show_k and min(1, st.show_k + dt / FADE_MS) or max(0, st.show_k - dt / FADE_MS)
   end
   local mk = clamp01(map.open_k() * 3)          -- the open area map hides the button
-  local btn_live = hud_on and st.show_k > 0.5 and mk < 0.9
+  local btn_live = not HIDDEN and hud_on and st.show_k > 0.5 and mk < 0.9
   -- the mouse: it counts in the keys' mode only once the player moves it
   local mx, my, left, right, lpress, lrelease = input.mouse()
   local keys = key_mode()
@@ -1498,14 +1608,22 @@ local function frame()
   end
   local ek0 = ease(st.open_k)
   local L0 = lay(ease(st.sys_k), st.sub_h or 0)
-  local ty0 = px(-SLIDE * (1 - ek0))
+  local ty0 = px((CARD_UP and SLIDE or -SLIDE) * SC * (1 - ek0))
   if st.open then
     if hud_on then
       open_input(now, down, press, m, L0, ty0)
     end
   else
     st.press, st.key_act = nil, nil
-    closed_input(now, down, press, m, btn_live, hud_on)
+    -- the cards moving a member (0.10.0) own the mouse and Esc, which cancels their keys' move
+    if modal.owner == nil or modal.owner == "menu" then
+      closed_input(now, down, press, m, btn_live, hud_on)
+    else
+      st.hover, st.btn_hot = nil, false
+      for _, vk in ipairs(KEYS) do
+        if down[vk] then st.held[vk] = true end
+      end
+    end
   end
   if not st.open then
     if modal.owner == "menu" and st.frames >= (st.unmodal or 0) then
@@ -1534,13 +1652,24 @@ local function frame()
     st.tip_held = 0
   end
   st.tip_k = clamp01((st.tip_held - TIP_WAIT) / TIP_MS)
+  -- the opacity at rest (0.11.0): full while the card is open or shutting, the button is under the
+  -- mouse, or picked-up gold flies to it and its "+N" shows; blended over the button's fade
+  local full = st.open or st.open_k > 0 or st.btn_hot or (t ~= nil and st.act ~= nil and st.act.n > 0)
+  local rt = full and 1 or 0
+  if st.rest_k ~= rt then
+    st.rest_k = full and min(1, st.rest_k + dt / FADE_MS) or max(0, st.rest_k - dt / FADE_MS)
+  end
+  local ra = REST + (1 - REST) * st.rest_k
   -- ---- the sprites; nothing to set when nothing they show changed ----
   local ek = ease(st.open_k)
   local sk = ease(st.sys_k)
   local L = lay(sk, st.sub_h or 0)
-  local ty = px(-SLIDE * (1 - ek))
-  local ca = r(255 * ek * st.show_k)
-  local ba = r(255 * st.show_k * (1 - mk))
+  -- the card comes down this far as it opens, or up over the button
+  local ty = px((CARD_UP and SLIDE or -SLIDE) * SC * (1 - ek))
+  local ca = r(255 * ek * st.show_k * ra)
+  local bk = HIDDEN and 0 or 1
+  local ba0 = r(255 * st.show_k * (1 - mk) * bk) -- the agents find the button at any opacity at rest
+  local ba = r(255 * st.show_k * (1 - mk) * ra * bk)
   local rows = st.rows
   local new_k = (rows and rows.new) and clamp01((now - (st.new_at or 0)) / NEW_MS) or -1
   local front = st.open_k < 0.5                 -- the legend, the "+N" and the glint only then
@@ -1555,14 +1684,14 @@ local function frame()
       pr = 1 - ease(clamp01(p / PLUS_RISE_MS))
     end
   end
-  local ga, plus_a = r(ba * gl), r(255 * pa * st.show_k)
-  local ta = front and r(255 * st.tip_k * st.show_k * (1 - mk)) or 0
+  local ga, plus_a = r(ba * gl), r(255 * pa * st.show_k * ra * bk)
+  local ta = front and r(255 * st.tip_k * st.show_k * (1 - mk) * ra) or 0
   local cur = (ca > 0) and st.cur or nil
   local l = st.last
   if l and l.ca == ca and l.ba == ba and l.sk == sk and l.ty == ty and l.cur == cur and l.hot == st.btn_hot
       and l.ek == ek and l.new_k == new_k and l.ga == ga and l.plus_a == plus_a and l.pr == pr and l.ta == ta
       and l.rows == rows and l.sub_sig == st.sub_sig and l.num == st.num and l.act_n == (st.act and st.act.n)
-      and l.sys == st.sys then
+      and l.sys == st.sys and l.ba0 == ba0 then
     return
   end
   if not l then
@@ -1571,34 +1700,37 @@ local function frame()
   end
   l.ca, l.ba, l.sk, l.ty, l.cur, l.hot, l.ek, l.new_k, l.ga, l.plus_a, l.pr, l.ta = ca, ba, sk, ty, cur,
     st.btn_hot, ek, new_k, ga, plus_a, pr, ta
-  l.rows, l.sub_sig, l.num, l.act_n, l.sys = rows, st.sub_sig, st.num, st.act and st.act.n, st.sys
+  l.rows, l.sub_sig, l.num, l.act_n, l.sys, l.ba0 = rows, st.sub_sig, st.num, st.act and st.act.n, st.sys, ba0
   st.shown_on = true
   -- the button
   if ba > 0 then
     put("btn", { cg = P("button"), x = BTN_X, y = BTN_Y, w = BTN_W, h = BTN_H, alpha = ba, show = true })
+    local gm = GM * SC
     if st.btn_hot then
-      put("glow_hot", { cg = P("glow_hot"), x = BTN_X - GM, y = BTN_Y - GM, w = BTN_W + 2 * GM,
-        h = BTN_H + 2 * GM, alpha = ba, show = true })
+      put("glow_hot", { cg = P("glow_hot"), x = BTN_X - gm, y = BTN_Y - gm, w = BTN_W + 2 * gm,
+        h = BTN_H + 2 * gm, alpha = ba, show = true })
     else
       hide("glow_hot")
     end
     if ek > 0 then
-      put("glow_open", { cg = P("glow_open"), x = BTN_X - GM, y = BTN_Y - GM, w = BTN_W + 2 * GM,
-        h = BTN_H + 2 * GM, alpha = r(ba * ek), show = true })
+      put("glow_open", { cg = P("glow_open"), x = BTN_X - gm, y = BTN_Y - gm, w = BTN_W + 2 * gm,
+        h = BTN_H + 2 * gm, alpha = r(ba * ek), show = true })
     else
       hide("glow_open")
     end
     if new_k >= 0 then
       local s = 1 + 0.5 * (1 - new_k)
-      local cx, cy = NEW_X + NEW_W / 2, NEW_Y + NEW_H / 2
-      put("btn_new", { cg = 20000, x = px(cx - NEW_W / 2 * s), y = px(cy - NEW_H / 2 * s), w = NEW_W * s,
-        h = NEW_H * s, alpha = ba, show = true })
+      local nw, nh = NEW_W * SC, NEW_H * SC
+      local cx, cy = NEW_X + nw / 2, NEW_Y + nh / 2
+      put("btn_new", { cg = 20000, x = px(cx - nw / 2 * s), y = px(cy - nh / 2 * s), w = nw * s,
+        h = nh * s, alpha = ba, show = true })
     else
       hide("btn_new")
     end
     if ga > 0 then
-      put("glint", { cg = P("glint"), x = BTN_CX - GLINT_R, y = BTN_CY - GLINT_R, w = 2 * GLINT_R,
-        h = 2 * GLINT_R, alpha = ga, show = true })
+      local gr = GLINT_R * SC
+      put("glint", { cg = P("glint"), x = BTN_CX - gr, y = BTN_CY - gr, w = 2 * gr, h = 2 * gr, alpha = ga,
+        show = true })
     else
       hide("glint")
     end
@@ -1609,19 +1741,24 @@ local function frame()
     hide("btn_new")
     hide("glint")
   end
-  -- the "+N"
+  -- the "+N", on the side toward the frame's middle
   if plus_a > 0 then
     local p = plus_of(st.act.n)
-    put("plus", { cg = p.cg, x = px(PLUS_R - p.w), y = px(PLUS_Y + PLUS_RISE * pr), w = p.w, h = 20,
-      alpha = plus_a, show = true })
+    local w, h = p.w * SC, 20 * SC
+    local x, y = layout.clamp(LEFT and PLUS_L or PLUS_R - w, PLUS_Y + PLUS_RISE * SC * pr, w, h)
+    put("plus", { cg = p.cg, x = px(x), y = px(y), w = w, h = h, alpha = plus_a, show = true })
   else
     hide("plus")
   end
-  -- the legend
+  -- the legend, on that side too: inside the frame but for half a pixel, as its top at the default
+  -- place stands half a pixel over the screen's
   if ta > 0 then
     local cg = P("legend")
-    put("tip", { cg = cg, x = px(TIP_X + (1 - st.tip_k) * TIP_SLIDE), y = BTN_CY - TIP_TOP,
-      w = TIP_W + TIP_TAIL, h = pics.legend_h, alpha = ta, show = true })
+    local w, h = (TIP_W + TIP_TAIL) * SC, pics.legend_h * SC
+    local slide = (1 - st.tip_k) * TIP_SLIDE * SC
+    local x, y = layout.clamp(TIP_X, BTN_CY - TIP_TOP * SC + 0.5, w, h - 1)
+    put("tip", { cg = cg, x = px(LEFT and x - slide or x + slide), y = y - 0.5, w = w, h = h, alpha = ta,
+      show = true })
   else
     hide("tip")
   end
@@ -1631,29 +1768,26 @@ local function frame()
       hide(name)
     end
   else
-    local cy = CY + ty
+    local cx, cy = card_xy(L, ty)
     local ch = L.h + 24
     local shadow = P("shadow")
-    put("sh_top", { cg = shadow, src = SH_TOP, x = CX - SH_R, y = cy + SH_DY - SH_R, w = SH_W, h = SH_R,
+    local sr, sw = SH_R * SC, SH_W * SC
+    put("sh_top", { cg = shadow, src = SRC.sh_top, x = cx - sr, y = cy + SH_DY * SC - sr, w = sw, h = sr,
       alpha = ca, show = true })
-    put("sh_mid", { cg = shadow, src = SH_MID, x = CX - SH_R, y = cy + SH_DY, w = SH_W, h = ch, alpha = ca,
-      show = true })
-    put("sh_bot", { cg = shadow, src = SH_BOT, x = CX - SH_R, y = cy + SH_DY + ch, w = SH_W, h = SH_R,
+    put("sh_mid", { cg = shadow, src = SRC.sh_mid, x = cx - sr, y = cy + SH_DY * SC, w = sw, h = ch * SC,
       alpha = ca, show = true })
-    put("marble", { cg = 10110, src = MARBLE, x = CX, y = cy, w = CW, h = ch, alpha = ca, show = true })
-    put("f_tl", { cg = 10110, src = F_TL, x = CX, y = cy, w = 12, h = 12, alpha = ca, show = true })
-    put("f_top", { cg = 10110, src = F_TOP, x = CX + 12, y = cy, w = CW - 24, h = 12, alpha = ca, show = true })
-    put("f_tr", { cg = 10110, src = F_TR, x = CX + CW - 12, y = cy, w = 12, h = 12, alpha = ca, show = true })
-    put("f_right", { cg = 10110, src = F_RIGHT, x = CX + CW - 12, y = cy + 12, w = 12, h = ch - 24, alpha = ca,
-      show = true })
-    put("f_br", { cg = 10110, src = F_BR, x = CX + CW - 12, y = cy + ch - 12, w = 12, h = 12, alpha = ca,
-      show = true })
-    put("f_bottom", { cg = 10110, src = F_BOTTOM, x = CX + 12, y = cy + ch - 12, w = CW - 24, h = 12,
-      alpha = ca, show = true })
-    put("f_bl1", { cg = 10110, src = F_BL1, x = CX, y = cy + ch - 12, w = 7, h = 12, alpha = ca, show = true })
-    put("f_bl2", { cg = 10110, src = F_BL2, x = CX + 7, y = cy + ch - 12, w = 5, h = 12, alpha = ca,
-      show = true })
-    put("f_left", { cg = 10110, src = F_LEFT, x = CX, y = cy + 12, w = 7, h = ch - 24, alpha = ca, show = true })
+    put("sh_bot", { cg = shadow, src = SRC.sh_bot, x = cx - sr, y = cy + SH_DY * SC + ch * SC, w = sw,
+      h = sr, alpha = ca, show = true })
+    card_part("marble", 10110, SRC.marble, cx, cy, ca, 0, 0, CW, ch)
+    card_part("f_tl", 10110, SRC.f_tl, cx, cy, ca, 0, 0, 12, 12)
+    card_part("f_top", 10110, SRC.f_top, cx, cy, ca, 12, 0, CW - 24, 12)
+    card_part("f_tr", 10110, SRC.f_tr, cx, cy, ca, CW - 12, 0, 12, 12)
+    card_part("f_right", 10110, SRC.f_right, cx, cy, ca, CW - 12, 12, 12, ch - 24)
+    card_part("f_br", 10110, SRC.f_br, cx, cy, ca, CW - 12, ch - 12, 12, 12)
+    card_part("f_bottom", 10110, SRC.f_bottom, cx, cy, ca, 12, ch - 12, CW - 24, 12)
+    card_part("f_bl1", 10110, SRC.f_bl1, cx, cy, ca, 0, ch - 12, 7, 12)
+    card_part("f_bl2", 10110, SRC.f_bl2, cx, cy, ca, 7, ch - 12, 5, 12)
+    card_part("f_left", 10110, SRC.f_left, cx, cy, ca, 0, 12, 7, ch - 24)
     -- the entry under the mouse or the keys
     local hx, hy, hw, hh, main = nil, nil, nil, nil, nil
     if cur then
@@ -1665,45 +1799,49 @@ local function frame()
     else
       hide("hot")
     end
-    -- the rows
+    -- the rows, from the card's inside 12 in
     for _, mm in ipairs(MAIN) do
       local on = active(mm.id)
       local a = on and ca or r(ca * OFF_A / 255)
-      local ry = IY + L[mm.id] + ty
-      put("t_" .. mm.id, { cg = P("row_" .. mm.id), x = IX, y = ry, w = IW, h = ROW_H, alpha = a, show = true })
+      card_part("t_" .. mm.id, P("row_" .. mm.id), nil, cx, cy, a, 12, 12 + L[mm.id], IW, ROW_H)
       local hot = on and (cur == mm.id or (mm.id == "system" and st.sys))
-      put("b_" .. mm.id, { cg = mm.cg, src = face_src(mm, hot), x = IX + 4, y = ry + 4, w = mm.w, h = 26,
+      local x, y, w, h = on_card(cx, cy, 16, 16 + L[mm.id], mm.w, 26)
+      put("b_" .. mm.id, { cg = mm.cg, src = face_src(mm, hot), x = x, y = y, w = w, h = h,
         alpha = a, tint = on and NO_TINT or GREY, show = true })
     end
-    put("chevron", { cg = P("chevron"), x = IX + 249, y = IY + L.system + 13 + ty, w = 6, h = 9,
-      origin = "center", rotate = 90 * sk, alpha = ca, show = true })
+    card_part("t_layout", P("row_layout"), nil, cx, cy, ca, 12, 12 + L.layout, IW, ROW_H)
+    local x, y, w, h = on_card(cx, cy, 12 + 249, 12 + L.system + 13, 6, 9)
+    put("chevron", { cg = P("chevron"), x = x, y = y, w = w, h = h, origin = "center", rotate = 90 * sk,
+      alpha = ca, show = true })
     if rows.new and rows.trivia then
-      put("new_row", { cg = 20000, x = IX + 82, y = IY + L.trivia + 15 + ty, w = NEW_W, h = NEW_H, alpha = ca,
-        show = true })
+      card_part("new_row", 20000, nil, cx, cy, ca, 12 + 82, 12 + L.trivia + 15, NEW_W, NEW_H)
     else
       hide("new_row")
     end
     if L.subH > 0 then
-      put("sub", { cg = sub_cg(), src = sub_src(L.subH), x = IX, y = IY + L.sub + ty, w = IW, h = L.subH,
-        alpha = ca, show = true })
+      card_part("sub", sub_cg(), sub_src(L.subH), cx, cy, ca, 12, 12 + L.sub, IW, L.subH)
     else
       hide("sub")
     end
     if st.num then
-      put("low", { cg = low_cg(), x = IX, y = IY + L.low + ty, w = IW, h = LOW_H, alpha = ca, show = true })
+      card_part("low", low_cg(), nil, cx, cy, ca, 12, 12 + L.low, IW, LOW_H)
     else
       hide("low")
     end
   end
   -- the agents' entries
   local list = {}
-  if ba >= 128 and btn_live then
+  if ba0 >= 128 and btn_live then
     list[#list + 1] = { id = "menu", label = "Menu", rc = { BTN_X, BTN_Y, BTN_W, BTN_H } }
   end
   if st.open and ek >= 0.5 then
     for _, mm in ipairs(MAIN) do
       local x, y, w, h = entry_rect(mm.id, L, ty)
       list[#list + 1] = { id = mm.id, label = mm.label, rc = { x, y, w, h } }
+    end
+    do
+      local x, y, w, h = entry_rect("layout", L, ty)
+      list[#list + 1] = { id = "edit-layout", label = "Edit layout", rc = { x, y, w, h } }
     end
     for _, it in ipairs(st.sub_list or {}) do
       local x, y, w, h = entry_rect(it.e.id, L, ty)
@@ -1719,20 +1857,94 @@ end
 
 local SCREEN0 = { x = 0, y = 0, w = 1024, h = 768 }
 
+-- The menu's places from the layout (0.11.0): the button's box, its size and its opacity at rest,
+-- and from them the card, the legend and the "+N". The card opens toward the frame's middle: under
+-- the button in the frame's top half (its top at least CLEAR under the frame's, clear of the
+-- drawer's bar) and over it in the bottom half, on the button's outer edge (its right edge in the
+-- right half, as by default, its left in the left half); on the other side when it fits only there
+-- at its tallest, and beside the button toward the middle when it fits neither way; then inside the
+-- frame. The legend and the "+N" stand on the side toward the middle. With the default layout every
+-- place is 0.10.0's.
+local function place()
+  local NAME = "menu"
+  local GAP = 4                                 -- between the button and the card
+  local CLEAR = 50                              -- the card's top at least this far under the frame's
+  -- the card's height with SYSTEM's rows shut, and at its tallest (open, with the MODS row): where
+  -- it opens is chosen by the tallest, so it never moves with the rows
+  local CH_SHUT = lay(0, 0).h + 24
+  local CH_MAX = lay(1, select(3, sub_layout(true))).h + 24
+  local x, y, w, h, s = layout.box(NAME)
+  local hs, vs = layout.side(NAME)
+  local fx, fy, fw, fh = layout.frame()
+  BOX = { x = x, y = y, w = w, h = h, s = s }
+  SIDE = { hs, vs }
+  REST = layout.alpha(NAME)
+  HIDDEN = not layout.shown(NAME)
+  local left = hs == "left"
+  if 2 * s ~= K or left ~= LEFT then
+    drop_pictures()
+    for k in pairs(SUB_SRC) do
+      SUB_SRC[k] = nil
+    end
+  end
+  SC, K, LEFT, LOW = s, 2 * s, left, vs == "bottom"
+  BTN_X, BTN_Y, BTN_W, BTN_H = x, y, w, h
+  BTN_CX, BTN_CY = BTN_X + BTN_W / 2, BTN_Y + BTN_H / 2
+  -- the card, at its tallest
+  local cw, hm, gap = CW * SC, CH_MAX * SC, GAP * SC
+  local under = max(BTN_Y + BTN_H + gap, fy + CLEAR)    -- its top under the button
+  local over = BTN_Y - gap                              -- its foot over it
+  local fits_under = under + hm <= fy + fh
+  local fits_over = over - hm >= fy + CLEAR
+  local mode
+  if LOW then
+    mode = fits_over and "over" or (fits_under and "under" or "beside")
+  else
+    mode = fits_under and "under" or (fits_over and "over" or "beside")
+  end
+  local cx, a
+  if mode == "beside" then
+    cx = LEFT and BTN_X + BTN_W + gap or BTN_X - gap - cw
+    CARD_UP = LOW
+    a = LOW and BTN_Y + BTN_H or max(BTN_Y, fy + CLEAR)
+  else
+    cx = LEFT and BTN_X or BTN_X + BTN_W - cw
+    CARD_UP = mode == "over"
+    a = CARD_UP and over or under
+  end
+  CARD_X = max(fx, min(cx, fx + fw - cw))
+  if CARD_UP then
+    CARD_A = min(fy + fh, max(a, fy + CLEAR + hm))
+  else
+    CARD_A = max(fy + CLEAR, min(a, fy + fh - hm))
+  end
+  -- the legend's tail 2 pixels from the button, the "+N" 6 from it, 7 under its top
+  TIP_X = LEFT and BTN_X + BTN_W + 2 * SC or BTN_X - (2 + TIP_TAIL + TIP_W) * SC
+  PLUS_R, PLUS_L, PLUS_Y = BTN_X - 6 * SC, BTN_X + BTN_W + 6 * SC, BTN_Y + 7 * SC
+  NEW_X, NEW_Y = BTN_X + 3 * SC, BTN_Y + 27 * SC
+  -- for the Test Lab: the places in use (the card's with SYSTEM's rows shut)
+  N.BTN_X, N.BTN_Y, N.BTN_W, N.BTN_H = BTN_X, BTN_Y, BTN_W, BTN_H
+  N.CX, N.CY = CARD_X, CARD_UP and CARD_A - CH_SHUT * SC or CARD_A
+  N.IX, N.IY, N.CARD_UP = N.CX + 12 * SC, N.CY + 12 * SC, CARD_UP
+  N.TIP_X, N.PLUS_R, N.PLUS_L, N.PLUS_Y = TIP_X, PLUS_R, PLUS_L, PLUS_Y
+end
+
 ---Starts the menu. `opts.screen` and `opts.game` say where the game's 3D view is drawn and where the
----game draws it, for the gold's flight.
+---game draws it, for the gold's flight. Its place, size and opacity at rest are the layout's
+---(0.11.0).
 function N.start(opts)
   if st then
     return
   end
   opts = opts or {}
+  place()
   local s, g = opts.screen or SCREEN0, opts.game or opts.screen or SCREEN0
   st = {
     show_k = 0, open_k = 0, sys_k = 0, tip_k = 0, tip_held = 0, input_at = -1e9, look_at = 0, dirty = true,
     open = false, sys = false, agents = {}, held = {}, kd = {}, sounds = {}, gclock = 0, frames = 0,
     composed = 0, row_reads = 0, num_reads = 0, opens = 0, closes = 0, picks = 0, sys_runs = 0, acts = 0,
-    gains = 0, rehid = 0, map_shuts = 0, page_asks = 0, flights_made = 0, key_picks = 0, trivias = 0,
-    pluses = { by = {}, n = 0, use = 0 },
+    gains = 0, rehid = 0, map_shuts = 0, page_asks = 0, flights_made = 0, key_picks = 0, trivias = 0, edits = 0,
+    pluses = { by = {}, n = 0, use = 0 }, rest_k = 0,
   }
   -- where the gold's flight starts on the screen (the game's point over the party, moved as the 3D
   -- view is) and the turn and scale of its path into the button
@@ -1996,14 +2208,14 @@ function N.debug()
   local now = rq.time_ms()
   local L = lay(ease(st.sys_k), st.sub_h or 0)
   local out = {
-    on = true, show_k = st.show_k, open = st.open, open_k = st.open_k, sys = st.sys, sys_k = st.sys_k,
+    on = true, hidden = HIDDEN, show_k = st.show_k, open = st.open, open_k = st.open_k, sys = st.sys, sys_k = st.sys_k,
     cur = st.cur, press = st.press, hover = st.hover, btn_hot = st.btn_hot, tip_k = st.tip_k,
     mouse_owns = st.mouse_owns, keys_on = st.keys_on, mouse_moved = st.mouse_moved,
     input_age = now - st.input_at, modal = modal.owner,
     rows = copy(st.rows), num = copy(st.num), shown = st.num and copy(shown_numbers()) or nil,
     sub_h = st.sub_h, layout = L, card_h = L.h + 24,
     asked = st.asked, hid = st.hid, rehid = st.rehid, creating = st.creating, trivia = st.trivia,
-    trivias = st.trivias, cursor_back = st.cursor_back and copy(st.cursor_back) or nil,
+    trivias = st.trivias, edits = st.edits, cursor_back = st.cursor_back and copy(st.cursor_back) or nil,
     pick = st.pick and { id = st.pick.id, button = st.pick.button, row = st.pick.row } or nil,
     picked = st.picked, picks = st.picks, key_picks = st.key_picks, sys_runs = st.sys_runs,
     last_row = st.last_row, opens = st.opens, closes = st.closes, map_shuts = st.map_shuts,
@@ -2014,7 +2226,12 @@ function N.debug()
     fly_on = st.fly_on, fly_frames = st.fly_frames, s2x = st.s2x, s2y = st.s2y, kk = st.kk,
     th = st.th and st.th * 180 / pi or nil,
     sounds = copy(st.sounds), held = {}, sprites = {}, agents = {}, said = {},
+    -- the layout's (0.11.0): its box at start, its side, the opacity at rest and that opacity's share
+    -- now (0 at rest, 1 full), and the card's top left now and whether it grows up over the button
+    box = copy(BOX), side = copy(SIDE), rest_alpha = REST, rest_k = st.rest_k,
   }
+  local cx, cy = card_xy(L, 0)
+  out.card = { x = cx, y = cy, w = CW * SC, h = (L.h + 24) * SC, up = CARD_UP }
   for vk in pairs(st.held) do
     out.held[#out.held + 1] = vk
   end
@@ -2083,10 +2300,14 @@ function N.bench(n, m)
   return (t1 - t0) * 1000 / n, (t2 - t1) * 1000 / m, (t3 - t2) * 1000 / m, (t4 - t3) / m
 end
 
+-- The places on the screen, the default layout's until start() sets the layout's (0.11.0); the
+-- sizes (CW, IW, ROW_H and the others) are design pixels, the layout's size times that on the screen.
 N.BTN_X, N.BTN_Y, N.BTN_W, N.BTN_H = BTN_X, BTN_Y, BTN_W, BTN_H
-N.CX, N.CY, N.CW, N.IX, N.IY, N.IW = CX, CY, CW, IX, IY, IW
+N.CX, N.CY, N.CW, N.IX, N.IY, N.IW = CARD_X, CARD_A, CW, CARD_X + 12, CARD_A + 12, IW
+N.CARD_UP = CARD_UP
 N.ROW_H, N.SUB_X, N.SUB_W, N.SUB_ROW, N.LOW_H, N.SLIDE = ROW_H, SUB_X, SUB_W, SUB_ROW, LOW_H, SLIDE
 N.TIP_X, N.TIP_W, N.TIP_TAIL, N.PLUS_R, N.PLUS_Y = TIP_X, TIP_W, TIP_TAIL, PLUS_R, PLUS_Y
+N.PLUS_L = PLUS_L
 N.FADE_MS, N.OPEN_MS, N.SHUT_MS, N.SYS_OPEN_MS, N.SYS_SHUT_MS = FADE_MS, OPEN_MS, SHUT_MS, SYS_OPEN_MS,
   SYS_SHUT_MS
 N.FLY, N.PLUS, N.GS_X, N.GS_Y, N.GE_X, N.GE_Y = FLY, PLUS, GS_X, GS_Y, GE_X, GE_Y

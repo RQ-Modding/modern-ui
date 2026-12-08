@@ -3,6 +3,84 @@
 Each section is a version of the mod, the `version` in `mod.json`. The release workflow copies the
 section of a tagged version into the release notes.
 
+## 0.13.0 (not released)
+
+An edit mode for the HUD: move, size, fade and hide each piece where it stands.
+- Open the menu on a quest's map and pick Edit layout, or press Edit layout on Modern UI's Config
+  page opened from the map (the edit mode opens when Config shuts). Every piece is outlined and
+  named. Click one
+  to pick it: a bar beside it has its size and opacity with - and +, Hide or Show and Reset, and the
+  boxes where its popups open show in blue.
+- Drag a piece to move it. It snaps to the window's edges, a margin of 12, the centre lines and the
+  other pieces. Hold Shift to place it freely. The quest drawer moves along the top only, the PARTY
+  tab and the Magnum bar up and down their edge, and the five cards move as one.
+- The handle on the picked piece's corner sizes it, from 75% to 150% (the cards up to 100%), and so
+  does the wheel over a piece.
+- A piece may lie over another. It is outlined in red as a warning.
+- The card in the menu's place has four presets: Default, Compact, Spread and Minimal. Custom shows
+  when the layout is none of them. Reset all, Cancel and Done are at its foot, and its title moves
+  it.
+- Keys: Tab or Page Up and Page Down pick the next piece, the arrows move it (Shift: 10), the
+  numpad's + and - size it, O lowers its opacity (from 30% back to 100%), H hides or shows it, Enter
+  keeps the layout and Esc puts it back. On a gamepad: LB and RB, the D-pad, LT and RT, Y, X, A and
+  B.
+- A 4:3 window and a wide one each keep their own layout.
+- While it is open the map takes no click, key or wheel, and the other pieces wait.
+- A hidden piece now keeps the game's own part hidden too. Before, hiding the Magnum bar brought
+  back the game's gauge in the middle of the screen. The menu's button hidden, Esc still opens the
+  menu.
+
+## 0.12.0 (not released)
+
+On a wide window (16:9, 21:9), a quest's map fills the window's whole width while you explore.
+- With RQ MOD 2.87.0 and "Drawn at the Window's Size" at Everything (the default), the map's 3D is
+  drawn across the whole window instead of between black bars, and the pieces stand at the window's
+  edges: the party's cards at their full size spread along the bottom, the encounter bar wider, the
+  PARTY tab, the area map, the Magnum bar and the menu at the window's sides, the drawer in the
+  middle of the top.
+- Only while you explore, and under the map's own messages and dialogs. In a fight, a scene, the
+  vault, Config and every other screen the game's picture stays 4:3 and the sides fade to black.
+- Walking works across the whole window: the mouse held toward a point at the sides walks that way, a
+  click on the floor there walks to it, and the wheel zooms anywhere over the map. The map's colour
+  covers the whole window too.
+- The setting "Wide exploration" (on by default) turns it off: the map is then 4:3 again, the pieces
+  inside the game's picture.
+- A 4:3 window is as before.
+
+## 0.11.0 (not released)
+
+The HUD's pieces can stand elsewhere, larger or smaller and fainter (the editor to change them comes
+in a later version. Until then every piece is where it was).
+- Each piece (the cards, the quest drawer, the PARTY tab, the area map, the encounter bar, the
+  Magnum bar and the menu) stands at a corner, an edge's middle or the screen's middle with an
+  offset, at a size from 75% to 150%, at an opacity at rest from 30% to 100%, or hidden. The drawer
+  moves only along the top edge, the PARTY tab and the Magnum bar only along their own edge, and the
+  cards move as one group. A piece never leaves the screen and never grows wider than it.
+- A piece is at full opacity while the mouse is over it, while it is open or pulled out, while its
+  legend shows and while it warns (the encounter bar full, Magnum's storage full, gold flying to the
+  menu). Otherwise it is at its opacity at rest.
+- A piece's popups open toward the screen's middle: the cards' panel under them when they are in
+  the screen's top half, the area map growing from its corner, the legends on the middle's side,
+  and the menu's card over its button in the bottom half (beside it when it fits neither way).
+- The pictures are composed again at the size, so a larger piece stays sharp in HD mode.
+- One layout for a 4:3 window and one for a wide window, kept with the game's settings for every
+  save.
+
+## 0.10.0 (not released)
+
+Moving a party member from the cards, as the game's own cards do.
+- Drag a card onto another card to swap the two members' ranks, or onto an empty place to move the
+  member there. While you drag, a copy of the card follows the mouse, the card it left is dimmed,
+  the empty places show faintly, and the place under the copy rises (an empty one turns gold). Let
+  go anywhere else, or on the card's own place, and nothing changes. The cards slide to their new
+  places with the game's sounds.
+- With the keys (the keys' mode, Space): hold Enter on a card for half a second, then pick the place
+  with Left and Right and press Enter again. Esc, Space or the right button cancel. Enter tapped
+  still opens the status page. On a gamepad, hold A, then A again to move or B to cancel.
+- A move is the game's own, as on its cards: a member keeps its HP and its state (poisoned, stunned
+  or down), it does not count as one of the Party screen's changes, and the game sees the new ranks
+  at once.
+
 ## 0.9.0 (not released)
 
 From a first play of 0.8.0. Needs RQ MOD 2.86.0.
@@ -31,10 +109,10 @@ The menu.
   charisma (its rank, its points and the game's bar), the donations and the world's plate. A row
   that can do nothing now is greyed, and Load says "no autosave" when there is none. CG Mode and
   Music Mode are left out on the map.
-- The mouse lights a row and a click runs it as the footer's button or SYSTEM's row did; the game's
+- The mouse lights a row and a click runs it as the footer's button or SYSTEM's row did. The game's
   own SYSTEM menu never shows. Esc, Space, the right button, or a click outside or on the button
-  shuts it; with the area map open, Esc shuts the map first. In the keys' mode Z opens SYSTEM's rows
-  and X and C run the Vault and Trivia as the footer's keys did; open, the arrows and Enter go
+  shuts it. With the area map open, Esc shuts the map first. In the keys' mode Z opens SYSTEM's rows
+  and X and C run the Vault and Trivia as the footer's keys did. Open, the arrows and Enter go
   through the card (Right opens SYSTEM's rows, Left shuts them). The key cursor passes the footer's
   place by, and the opposite arrow takes it back to the card it left.
 - The mouse on the button shows its legend. Trivia's NEW shows on the button and on its row while
@@ -43,7 +121,7 @@ The menu.
   turned into the button, then a glint and "+N" beside it. The card's money counts it as it lands.
 - While the card is open the other pieces take no mouse or keys. The cards and the PARTY tab stand
   32 pixels lower, where the footer was.
-- The game's footer is hidden on the map and its numbers never blink there; it comes back on the
+- The game's footer is hidden on the map and its numbers never blink there. It comes back on the
   vault and the status page opened from the map, in Trivia opened from it (whose keys reach the
   footer's buttons), and when Modern UI is turned off. Agents find the
   button as `menu`, and while the card is open its entries.
@@ -89,13 +167,13 @@ The encounter bar.
 The area map.
 - On a quest's map the game's area map is a small square at the screen's top right, drawn from the
   game's own pictures as the game lays them: the areas found, the passages between them, where the
-  party is and the goal. The mouse on it lights it with its legend; a click (or M or Enter on it in
+  party is and the goal. The mouse on it lights it with its legend. A click (or M or Enter on it in
   the keys' mode) opens it over the corner into the game's map at 1.8 times, its top right corner
   held, and a click on it shuts it. Whether it is open is the game's AREA DISPLAY, kept with the
   save. In the open map an area under the mouse is outlined with its name.
-- A new area blinks in the square for three seconds and lights it; the map does not open by itself.
+- A new area blinks in the square for three seconds and lights it. The map does not open by itself.
   On a mod's quest of floors the floor's number and name stand on a plate under the map, lit for a
-  moment on a new floor; a long name is cut with three dots.
+  moment on a new floor. A long name is cut with three dots.
 - The camera's bar (Close, the groove, Far) sits under the open map, and shows a moment under the
   square when the wheel, PgUp or PgDn moves the camera. Close and Far step it (held, they go on),
   the thumb drags and a click on the groove puts it there, all through the game's own bar, so the
@@ -109,7 +187,7 @@ The area map.
 
 The cards' frame, round the quest drawer, a card's panel and the PARTY tab:
 - Its left side is the card's own left side, so its light runs down to the bottom corner as the
-  right side's does; it was a thick, blurred line, darker than the corner it met.
+  right side's does. It was a thick, blurred line, darker than the corner it met.
 - Under the drawer's handle line the marble is the card's band beside its portrait at nearly its
   own size, so the quest's name and the area's no longer sit on a soft, stretched marble.
 
@@ -121,12 +199,12 @@ The PARTY tab.
   (an X, the fast-forward arrows, the storage's fifteen cells, the reinforcements left), its name and
   key (Del, W, Q, P), a short legend and its value in the game's number box (OFF or ON, the items
   of 15, the reinforcements left of the most, 99/99 with no limit). Shut, the column shows only the
-  icons, at 55% away from the screen's edge and whole near it; the mouse on it opens it, and a click
+  icons, at 55% away from the screen's edge and whole near it. The mouse on it opens it, and a click
   on a row runs the game's own button with its sounds, so the party screen, the quest storage and
   the question to abandon are the game's. A locked PARTY reads "Party cannot be changed." and plays
   the game's error sound.
 - In the keys' mode (Space) P, Q, W and Delete do what they do in the game and open the column a
-  moment to show it; the arrows go through the column from the area map to the cards, and Enter runs
+  moment to show it. The arrows go through the column from the area map to the cards, and Enter runs
   the row under the cursor.
 - An item into the quest storage blinks its new cells for three seconds, the column whole and "+N"
   beside it.
@@ -151,7 +229,7 @@ The quest drawer.
   animation, and the drawer goes back up. A number that rises with no flight shows its "+N" too.
 - The drawer is drawn from the game's own pictures and Flash files, at twice its size so HD mode
   shows it sharp, and fades out with the cards under the game's windows. The game's quest panel and
-  the area's name are hidden on the map and come back when Modern UI is turned off; the quest
+  the area's name are hidden on the map and come back when Modern UI is turned off. The quest
   storage's mark stays the game's until the PARTY tab.
 
 ## 0.2.0 (not released)
@@ -165,12 +243,12 @@ The party's cards.
   the game's own pictures, at twice its size so HD mode shows it sharp, and made again only when
   what it shows changes.
 - The mouse over a card lifts it and opens a panel with the name, the level and its cap, the class,
-  HP, EXP and every equipped skill with its uses; a click opens that character's status page. In
+  HP, EXP and every equipped skill with its uses. A click opens that character's status page. In
   the keys' mode (Space) the game's own cursor moves over the cards as over its own, with the
   arrows in the game's order, and Enter or S opens the status page.
 - The cards show while the party explores and fade out under the game's windows (the quest
   storage, the status page, a fight, an event). The game's own cards are hidden on the map and come
-  back when Modern UI is turned off; the result screen at a quest's end keeps the game's.
+  back when Modern UI is turned off. The result screen at a quest's end keeps the game's.
 - Moving a party member by dragging a card, and the party overview, come with the PARTY tab.
 
 ## 0.1.0 (not released)
@@ -180,9 +258,9 @@ The prototype's first step, the frame.
   party walks by the mouse held anywhere on the screen, by a click on a point, by the arrows and by
   a gamepad as before, and the wheel zooms anywhere on it. Leaving the keys' mode (Space) puts the
   mouse on the screen's middle, where it walks nowhere, as the game put it on its window's middle.
-- The map's panel picture is gone; the game's own pieces (the names, the buttons, the quest's
+- The map's panel picture is gone. The game's own pieces (the names, the buttons, the quest's
   numbers, the area map, the cards, the footer, the encounter bar, Magnum) stay where they were
   over the 3D until Modern UI's own replace them. The result screen at a quest's end stays the
   game's, with its frame and the panel's picture.
-- Config, Mods: "Modern UI on a quest's map", on by default; off, the game's own map screen comes
+- Config, Mods: "Modern UI on a quest's map", on by default. Off, the game's own map screen comes
   back at once.

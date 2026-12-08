@@ -27,6 +27,12 @@
 -- selected row runs it. An item into the quest storage blinks its new cells for 3 s. The game's
 -- pieces are hidden while the map's parts are the map's own, and given back when Modern UI goes off.
 -- Agents find the rows under the game's ids (party, storage, walk-fast or walk-slow, abandon).
+--
+-- Since 0.11.0 the layout (layout.lua) gives the frame's top, its size and its opacity at rest. The
+-- tab stays on the screen's left edge, its left off the screen as before, and opens to the right
+-- whatever its height, as its frame is drawn for that side; nothing of it opens up or down, and "+N"
+-- is kept inside the frame F. Its pictures are composed at twice the size, so HD mode still draws
+-- them one to one, and every place inside it is its design place times the size.
 
 local P = {}
 
@@ -36,6 +42,7 @@ local floor, max, min, abs, ceil = math.floor, math.max, math.min, math.abs, mat
 local pic = require("canvas")
 local modal = require("modal")
 local trans = require("trans")
+local layout = require("layout")
 
 local function yes(v)
   return v == true or v == 1
@@ -47,9 +54,14 @@ end
 
 -- ---- Sizes ----
 
--- Laid out as the mockup lays it, in design pixels that are the screen's at 1024 by 768; the
--- pictures are composed at twice that, so HD mode draws them one to one.
-local K = 2
+-- Laid out as the mockup lays it, in design pixels that are the screen's at 1024 by 768 at size 1;
+-- the pictures are composed at twice that, so HD mode draws them one to one. The frame's place, the
+-- size and the opacity at rest are the layout's, taken at start() (0.11.0): the module is loaded
+-- before the layout is read.
+local K = 2                        -- composed pixels a design pixel: twice the size
+local SIZE = 1                     -- the layout's size: every place in the tab is times it
+local REST = 1                     -- the layout's opacity at rest
+local HIDDEN = false               -- hidden by the layout: started, the game's own part kept hidden, nothing drawn
 local FX, TOP, H = -12, 428, 184   -- the frame's left (its left side off the screen), top and height
 local W0, W1 = 68, 348             -- its width shut and open
 local CLIP_W, CLIP_H = W1 - 24, 160
@@ -75,11 +87,15 @@ local LOCKED = "Party cannot be changed."
 local LEGEND_W = { abandon = 272, fast = 212, store = 202, party = 202 }
 local STORE_MAX = 15
 local FRESH_MAX = 6                -- new cells that glow at once
+local PLUS_W, PLUS_H = 48, 24      -- "+N" right of the tab, by the storage's row
 
 -- The motion, in ms: open in 200 while the mouse is on it, shut in 160 once it has been away 250;
--- at 55% while the mouse is away from the screen's left edge, whole near it.
+-- at 55% while the mouse is away from the screen's left edge, whole near it: from the screen's left
+-- to 102 past the frame's left, from 48 over its top to 212 under it, times the size (start()).
+-- The layout's opacity at rest multiplies the tab's while it rests, and goes whole with it.
 local OPEN_MS, CLOSE_MS, GRACE_MS = 200, 160, 250
 local NEAR_MS, NEAR_A = 150, 0.55
+local NEAR_DX, NEAR_DY0, NEAR_DY1 = 102, -48, 212
 local NEAR_X, NEAR_Y0, NEAR_Y1 = 90, 380, 640
 local PEEK_MS = 1500               -- open after a key, to show what changed
 local EVENT_MS, BLINK_MS = 3000, 500
@@ -157,9 +173,10 @@ local function frame_picture()
 end
 
 -- The row under the mouse: the mockup's light, from 20% at its left to 5% at its right, in a line
--- at 35%.
+-- at 35% a design pixel wide (whole composed pixels at any size).
 local function hot_picture()
-  local w, h = CLIP_W * K, ROW_H * K
+  local w, h = r(CLIP_W * K), r(ROW_H * K)
+  local t = max(1, r(K))
   local layers = {}
   local n = 27
   for i = 0, n - 1 do
@@ -169,37 +186,38 @@ local function hot_picture()
       w = x1 - x0, h = h }
   end
   local c = { r = 255, g = 245, b = 100, a = 89 }
-  layers[#layers + 1] = { fill = c, x = 0, y = 0, w = w, h = K }
-  layers[#layers + 1] = { fill = c, x = 0, y = h - K, w = w, h = K }
-  layers[#layers + 1] = { fill = c, x = 0, y = K, w = K, h = h - 2 * K }
-  layers[#layers + 1] = { fill = c, x = w - K, y = K, w = K, h = h - 2 * K }
+  layers[#layers + 1] = { fill = c, x = 0, y = 0, w = w, h = t }
+  layers[#layers + 1] = { fill = c, x = 0, y = h - t, w = w, h = t }
+  layers[#layers + 1] = { fill = c, x = 0, y = t, w = t, h = h - 2 * t }
+  layers[#layers + 1] = { fill = c, x = w - t, y = t, w = t, h = h - 2 * t }
   return image.compose(KEY .. "hot", layers, { w = w, h = h })
 end
 
 -- The game's number box: its rows' black box, its right end cut on a slant 5 pixels across.
 local function box_picture(w)
-  local hh = 17 * K
+  local hh = r(17 * K)
+  local wb = r((w - 5) * K)          -- the straight part, in whole composed pixels
   local black = { r = 0, g = 0, b = 0, a = 255 }
-  local layers = { { fill = black, x = 0, y = 0, w = (w - 5) * K, h = hh } }
+  local layers = { { fill = black, x = 0, y = 0, w = wb, h = hh } }
   for j = 0, hh - 1 do
     local right = (w - 5 * (j + 0.5) / hh) * K
     local full = floor(right)
-    if full > (w - 5) * K then
-      layers[#layers + 1] = { fill = black, x = (w - 5) * K, y = j, w = full - (w - 5) * K, h = 1 }
+    if full > wb then
+      layers[#layers + 1] = { fill = black, x = wb, y = j, w = full - wb, h = 1 }
     end
     local a = r((right - full) * 255)
     if a > 0 then
       layers[#layers + 1] = { fill = black, x = full, y = j, w = 1, h = 1, alpha = a }
     end
   end
-  return image.compose(KEY .. "box" .. w, layers, { w = w * K, h = hh })
+  return image.compose(KEY .. "box" .. w, layers, { w = r(w * K), h = hh })
 end
 
 -- FAST MOVE's arrows (12287's two triangles, measured): in a box of 34 by 20, each triangle's base
 -- upright at x 1.5 and 16.5 from y 1 to 19, its tip 15 to the right at y 10; drawn at 24 by 14, row
 -- by row. Green on, grey and a little clear off (the mockup's grayscale and brightness 1.2 at 85%).
 local function ffw_picture(on)
-  local w, h = 24 * K, 14 * K
+  local w, h = r(24 * K), r(14 * K)
   local sx, sy = w / 34, h / 20
   local col = on and { r = 70, g = 204, b = 130 } or { r = 204, g = 204, b = 204 }
   local base = on and 255 or 217
@@ -222,7 +240,7 @@ end
 -- cross at 8.5, 8.16, each reaching 9.31 from there along its diagonal and 1.235 to each side, its
 -- ends square; drawn row by row. A light one (the button's letters) and a dark one for its shadow.
 local function x_picture(light)
-  local S = 17 * K
+  local S = r(17 * K)
   local cx, cy = 8.5 * K, 8.16 * K
   local LR, TR = 9.31 * K * math.sqrt(2), 1.235 * K * math.sqrt(2)
   local col = light and { r = 237, g = 237, b = 237 } or { r = 0, g = 0, b = 0 }
@@ -251,8 +269,11 @@ end
 
 -- A cell that just came in: the mockup's ring and glow round the game's mark (0 0 0 1px #fff7a0
 -- and 0 0 5px 2px rgba(255,236,80,.95)), the glow as square rings a pixel wide, each the blurred
--- shadow's alpha at the middle of its side, then the ring and the mark.
-local GLOW_R = 14                  -- composed pixels round the cell
+-- shadow's alpha at the middle of its side, then the ring and the mark. Composed at 2 composed
+-- pixels a design pixel whatever the size (its rings are its alphas at that scale), and stretched
+-- into the rows at another size with the mark laid over it at theirs (0.11.0).
+local GLOW_K = 2
+local GLOW_R = 14                  -- composed pixels round the cell, at GLOW_K
 local GLOW_A = { [3] = 139, [4] = 121, [5] = 103, [6] = 86, [7] = 69, [8] = 54, [9] = 41, [10] = 31,
   [11] = 22, [12] = 15, [13] = 10, [14] = 6 }
 
@@ -263,8 +284,9 @@ local function ring(layers, col, o, size)
   layers[#layers + 1] = { fill = col, x = o + size - 1, y = o + 1, w = 1, h = size - 2 }
 end
 
-local function glow_picture()
-  local C = 5 * K
+-- `mark` false: the rings alone, for a size other than 1.
+local function glow_picture(mark)
+  local C = 5 * GLOW_K
   local S = C + 2 * GLOW_R
   local layers = {}
   for d = GLOW_R, 3, -1 do
@@ -273,17 +295,29 @@ local function glow_picture()
   for d = 2, 1, -1 do
     ring(layers, { r = 255, g = 247, b = 160, a = 255 }, GLOW_R - d, C + 2 * d)
   end
-  layers[#layers + 1] = { cg = 11332, x = GLOW_R, y = GLOW_R, w = C, h = C }
-  return image.compose(KEY .. "glow", layers, { w = S, h = S })
+  if mark then
+    layers[#layers + 1] = { cg = 11332, x = GLOW_R, y = GLOW_R, w = C, h = C }
+  end
+  return image.compose(KEY .. (mark and "glow" or "glow-rings"), layers, { w = S, h = S })
 end
 
+-- The pictures at the size in use; made again when the size changes (a start after the layout's
+-- change), as their keys are the same at every size. Their sizes in composed pixels with them.
 local function make_pics()
+  if pics and pics.k ~= K then
+    pics = nil
+  end
   if not pics then
     pics = {
       frame = frame_picture(), hot = hot_picture(), box62 = box_picture(62), box52 = box_picture(52),
       ffw_on = ffw_picture(true), ffw_off = ffw_picture(false), x_light = x_picture(true),
-      x_dark = x_picture(false), glow = glow_picture(),
+      x_dark = x_picture(false), glow = glow_picture(true),
+      k = K, frame_w = r((W1 + 8) * K), frame_h = r((H + 8) * K), edge_x = r((W1 - 12) * K),
+      rows_h = r(CLIP_H * K), hot_h = r(ROW_H * K), plus_w = r(PLUS_W * K), plus_h = r(PLUS_H * K),
     }
+    if K ~= GLOW_K then
+      pics.glow_rings = glow_picture(false)
+    end
   end
   return pics
 end
@@ -329,9 +363,15 @@ local function store_icon(cv, y, n, ev, variant)
     end
   end
   if from and variant == "fresh" then
+    local o = GLOW_R / GLOW_K       -- the glow's reach in design pixels
     for i = from, to - 1 do
       local x, yy = 7.5 + (i % 5) * 6, y + 9.5 + (i // 5) * 6
-      cv:pic(p.glow, x - GLOW_R / K, yy - GLOW_R / K)
+      if K == GLOW_K then
+        cv:pic(p.glow, x - o, yy - o)
+      else
+        cv:part(p.glow_rings, nil, x - o, yy - o, 5 + 2 * o, 5 + 2 * o)
+        cv:part(11332, nil, x, yy, 5, 5)
+      end
     end
   end
 end
@@ -405,8 +445,6 @@ local function rows_picture(g, ev, variant)
 end
 
 -- "+N" right of the tab, by the storage's row.
-local PLUS_W, PLUS_H = 48, 24
-
 local function plus_picture(n)
   local cv = pic.new(0, 0, K)
   cv:text("+" .. n, 0, 0, PLUS_W, 20, PLUS_ST)
@@ -573,8 +611,15 @@ end
 
 -- ---- Sprites ----
 
+-- The tab's opacity now: its fade, at 55% away from the edge, and the layout's opacity at rest
+-- (0.11.0), both whole as the tab wakes (near the edge, under the mouse or the keys' cursor, open,
+-- peeking or blinking).
 local function alpha_now()
-  return r(st.alpha * (NEAR_A + (1 - NEAR_A) * st.near) * 255)
+  local a = st.alpha * (NEAR_A + (1 - NEAR_A) * st.near)
+  if REST < 1 then
+    a = a * (REST + (1 - REST) * st.near)
+  end
+  return r(a * 255)
 end
 
 local function each_sprite(fn)
@@ -583,37 +628,66 @@ local function each_sprite(fn)
   end
 end
 
+-- Composed pixels of the pictures as game units on the screen: two a unit at any size.
+local function units(px)
+  return px / K * SIZE
+end
+
 -- The tab's width now: the frame's left part in whole pixels of its picture.
 local function width_px()
   return r((st.W - 12) * K)
 end
 
+-- The rows' part shown in a width: the frame's left part less its left side.
+local function inner_px(wp)
+  return max(1, wp - r(12 * K))
+end
+
+-- "+N" right of the frame `wl` design pixels wide, by the storage's row, kept inside F (0.11.0);
+-- its place on the frame's sprite.
+local function plus_place(wl)
+  local x, y = (wl + 18) * SIZE, 104 * SIZE
+  local cx, cy = layout.clamp(FX + x, TOP + y, units(pics.plus_w), units(pics.plus_h))
+  if cx ~= FX + x then
+    x = cx - FX
+  end
+  if cy ~= TOP + y then
+    y = cy - TOP
+  end
+  return x, y
+end
+
 local function place(wp)
+  local p = pics
   local wl = wp / K
-  local inner = max(1, wp - 12 * K)
-  st.bg:set({ src = { x = 0, y = 0, w = wp, h = (H + 8) * K }, w = wl })
-  st.rows:set({ src = { x = 0, y = 0, w = inner, h = CLIP_H * K }, w = inner / K })
-  st.hot:set({ src = { x = 0, y = 0, w = inner, h = ROW_H * K }, w = inner / K })
-  st.edge:set({ x = wl })
+  local inner = inner_px(wp)
+  st.bg:set({ src = { x = 0, y = 0, w = wp, h = p.frame_h }, w = wl * SIZE })
+  st.rows:set({ src = { x = 0, y = 0, w = inner, h = p.rows_h }, w = units(inner) })
+  st.hot:set({ src = { x = 0, y = 0, w = inner, h = p.hot_h }, w = units(inner) })
+  st.edge:set({ x = wl * SIZE })
   if alive(st.plus) then
-    st.plus:set({ x = wl + 18 })
+    local px, py = plus_place(wl)
+    st.plus:set({ x = px, y = py })
   end
 end
 
 local function make_sprites()
+  local p = pics
   local wp = width_px()
   local wl = wp / K
-  local inner = max(1, wp - 12 * K)
+  local inner = inner_px(wp)
   local a = alpha_now()
-  st.bg = sprite.new({ cg = pics.frame, src = { x = 0, y = 0, w = wp, h = (H + 8) * K }, x = FX, y = TOP,
-    w = wl, h = H + 8, z = Z, alpha = a, show = st.alpha > 0 })
+  local pad = 12 * SIZE              -- the rows inside the frame's line
+  st.bg = sprite.new({ cg = p.frame, src = { x = 0, y = 0, w = wp, h = p.frame_h }, x = FX, y = TOP,
+    w = wl * SIZE, h = units(p.frame_h), z = Z, alpha = a, show = st.alpha > 0 })
   st.bg_shown = st.alpha > 0
-  st.hot = sprite.new({ cg = pics.hot, src = { x = 0, y = 0, w = inner, h = ROW_H * K }, x = 12, y = 12,
-    w = inner / K, h = ROW_H, attach = { sprite = st.bg }, z = 1, alpha = a, show = false })
-  st.rows = sprite.new({ cg = st.rows_cg, src = { x = 0, y = 0, w = inner, h = CLIP_H * K }, x = 12,
-    y = 12, w = inner / K, h = CLIP_H, attach = { sprite = st.bg }, z = 2, alpha = a })
-  st.edge = sprite.new({ cg = pics.frame, src = { x = (W1 - 12) * K, y = 0, w = 20 * K, h = (H + 8) * K },
-    x = wl, y = 0, w = 20, h = H + 8, attach = { sprite = st.bg }, z = 3, alpha = a })
+  st.hot = sprite.new({ cg = p.hot, src = { x = 0, y = 0, w = inner, h = p.hot_h }, x = pad, y = pad,
+    w = units(inner), h = units(p.hot_h), attach = { sprite = st.bg }, z = 1, alpha = a, show = false })
+  st.rows = sprite.new({ cg = st.rows_cg, src = { x = 0, y = 0, w = inner, h = p.rows_h }, x = pad,
+    y = pad, w = units(inner), h = units(p.rows_h), attach = { sprite = st.bg }, z = 2, alpha = a })
+  st.edge = sprite.new({ cg = p.frame, src = { x = p.edge_x, y = 0, w = p.frame_w - p.edge_x,
+    h = p.frame_h }, x = wl * SIZE, y = 0, w = units(p.frame_w - p.edge_x), h = units(p.frame_h),
+    attach = { sprite = st.bg }, z = 3, alpha = a })
   st.w_set, st.a_set, st.hot_set, st.rows_set = wp, a, nil, st.rows_cg
 end
 
@@ -645,7 +719,8 @@ local function start_event(rise)
   if alive(st.plus) then
     st.plus:set({ cg = cg, show = false })
   else
-    st.plus = sprite.new({ cg = cg, x = st.w_set / K + 18, y = 104, w = PLUS_W, h = PLUS_H,
+    local px, py = plus_place(st.w_set / K)
+    st.plus = sprite.new({ cg = cg, x = px, y = py, w = units(pics.plus_w), h = units(pics.plus_h),
       attach = { sprite = st.bg }, z = 4, alpha = alpha_now(), show = false })
   end
   st.plus_on = false
@@ -708,10 +783,11 @@ end
 local function agents_set(show)
   local want = {}
   if show then
-    local w = max(1, floor(st.w_set / K - 12))
+    local w = max(1, floor((st.w_set / K - 12) * SIZE))
+    local x, h = r(FX + 12 * SIZE), r(ROW_H * SIZE)
     for _, key in ipairs(ORDER) do
       local id, label = agent_name(key, st.shown.fast)
-      local rc = { label = label, x = 0, y = TOP + 12 + ROW_Y[key], w = w, h = ROW_H }
+      local rc = { label = label, x = x, y = r(TOP + (12 + ROW_Y[key]) * SIZE), w = w, h = h }
       want[id] = rc
       local sig = ("%d,%d,%d,%d,%s"):format(rc.x, rc.y, rc.w, rc.h, label)
       if st.agents[id] ~= sig then
@@ -754,8 +830,8 @@ end
 
 local function row_at(my)
   for _, key in ipairs(ORDER) do
-    local ry = TOP + 12 + ROW_Y[key]
-    if my >= ry - 2 and my < ry + ROW_H + 2 then
+    local ry = TOP + (12 + ROW_Y[key]) * SIZE
+    if my >= ry - 2 * SIZE and my < ry + (ROW_H + 2) * SIZE then
       return key
     end
   end
@@ -770,7 +846,7 @@ local function frame()
   local now = rq.time_ms()
   local dt = now - (st.frame_at or now)
   st.frame_at = now
-  if not mine() then
+  if not mine() or HIDDEN then
     if st.bg_shown or next(st.agents) then
       hide_all()
     end
@@ -828,7 +904,8 @@ local function frame()
   -- none of it while a piece holds the mouse and the keys for itself (the menu's open card)
   local busy = modal.busy()
   local counts = shown and (not keys or st.mouse_moved) and not busy
-  local over = counts and mx < FX + st.W + 6 and my >= TOP - 3 and my < TOP + H + 3
+  local over = counts and mx < FX + st.W * SIZE + 6 * SIZE and my >= TOP - 3 * SIZE
+    and my < TOP + H * SIZE + 3 * SIZE
   local row = over and row_at(my) or nil
   if over or st.press then
     hud.block_game_input()
@@ -938,7 +1015,7 @@ local function frame()
   if hot ~= st.hot_set then
     st.hot_set = hot
     if hot then
-      st.hot:set({ y = 12 + ROW_Y[hot], show = true })
+      st.hot:set({ y = (12 + ROW_Y[hot]) * SIZE, show = true })
     else
       st.hot:set({ show = false })
     end
@@ -1026,16 +1103,25 @@ end
 
 -- ---- On and off ----
 
----Starts the tab.
+---Starts the tab, where the layout has it (0.11.0): its frame's left stays where the layout gives it
+---(off the screen's left edge), its top, size and opacity at rest are the layout's.
 function P.start()
   if st then
     return
   end
+  local bx, by, bw, bh, s = layout.box("party")
+  FX, TOP, SIZE, K = bx, by, s, 2 * s
+  REST = layout.alpha("party")
+  HIDDEN = not layout.shown("party")
+  NEAR_X, NEAR_Y0, NEAR_Y1 = FX + NEAR_DX * SIZE, TOP + NEAR_DY0 * SIZE, TOP + NEAR_DY1 * SIZE
+  P.TOP, P.FX, P.NEAR_X, P.NEAR_Y0, P.NEAR_Y1 = TOP, FX, NEAR_X, NEAR_Y0, NEAR_Y1
+  local hs, vs = layout.side("party")
   make_pics()
   st = {
     alpha = 0, near = 0, k = 0, away = 0, W = W0, read_at = 0, count_at = 0, input_at = -1e9,
     agents = {},
     composed = 0, events = 0, runs = 0, bg_shown = false, plus_on = false, sounds = {},
+    box = { x = bx, y = by, w = bw, h = bh, s = s }, side = { hs, vs },
   }
   local hook = ain.hook
   local function hide()
@@ -1131,7 +1217,7 @@ function P.debug()
   end
   local now = rq.time_ms()
   local out = {
-    on = true, alpha = st.alpha, near = st.near, k = st.k, W = st.W, hot = st.hot_row, sel = st.sel,
+    on = true, hidden = HIDDEN, alpha = st.alpha, near = st.near, k = st.k, W = st.W, hot = st.hot_row, sel = st.sel,
     mouse_row = st.mouse_row, press = st.press, pending = st.pending and st.pending.row or nil,
     peek = st.peek and st.peek.row or nil, keys_on = st.keys_on, mouse_moved = st.mouse_moved,
     shown_on = st.bg_shown, composed = st.composed, events = st.events, runs = st.runs,
@@ -1143,6 +1229,9 @@ function P.debug()
     hot_sprite = sprite_info(st.hot), plus = sprite_info(st.plus), rows_cg = st.rows_cg,
     fresh_cg = st.ev and st.ev.fresh or nil, blank_cg = st.ev and st.ev.blank or nil, agents = {},
     game_buttons = {}, sounds = {},
+    -- the layout's box, side and opacity at rest it started with (0.11.0)
+    box = { x = st.box.x, y = st.box.y, w = st.box.w, h = st.box.h, s = st.box.s },
+    side = { st.side[1], st.side[2] }, rest_alpha = REST,
   }
   for fn, n in pairs(st.sounds) do
     out.sounds[fn] = n
@@ -1210,6 +1299,8 @@ function P.bench(n)
   return (t1 - t0) * 1000 / n, (t2 - t1) * 1000 / looks, (t3 - t2) * 1000 / counts
 end
 
+-- The places (TOP, FX, NEAR_X, NEAR_Y0, NEAR_Y1) are the layout's at the last start (0.11.0); the
+-- sizes are the design's, at size 1 (the debug's box.s gives the size).
 P.TOP, P.FX, P.H, P.W0, P.W1, P.ROW_Y, P.ROW_H, P.ORDER = TOP, FX, H, W0, W1, ROW_Y, ROW_H, ORDER
 P.KEYS, P.NEAR_X, P.NEAR_Y0, P.NEAR_Y1, P.NEAR_A = KEYS, NEAR_X, NEAR_Y0, NEAR_Y1, NEAR_A
 P.EVENT_MS, P.PEEK_MS = EVENT_MS, PEEK_MS

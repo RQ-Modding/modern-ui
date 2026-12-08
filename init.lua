@@ -14,7 +14,12 @@
 -- Trivia, the money, charisma, donations and the world; Esc opens and closes it, and the gold
 -- picked up flies to its button. 0.9.0 names the area map's areas by their squares, as players do
 -- (A1 to D4), shortens Abandon's legend and gives a skill's name in a card's panel the room its row
--- has.
+-- has. 0.10.0 moves a member by dragging its card, or by the keys, as the game's cards do. 0.11.0
+-- reads each piece's place, size and opacity from a layout (layout.lua): a piece the layout hides is
+-- not started, and a piece whose entry changes is started again. 0.12.0 fills a window wider than
+-- 4:3 while exploring (RQ MOD's wide frame, rq.ui.set_wide): the map's 3D across the window's whole
+-- width and the pieces at its edges, by the wide layout; fights, scenes and every other screen stay
+-- 4:3, their bands fading to black.
 -- The game's other pieces stay where they were until the steps that replace them, so the game plays
 -- at every step. On a quest's map only; every other screen stays the game's.
 --
@@ -56,14 +61,40 @@ local encounter = require("encounter")
 local magnum = require("magnum")
 local menu = require("menu")
 local trans = require("trans")
+local layout = require("layout")
+local edit = require("edit")
+local modal = require("modal")
 local required_at = rq.time_ms()
+
+-- The pieces in the order they start, each with what its start takes.
+local PIECES = {
+  { name = "cards", mod = cards },
+  { name = "drawer", mod = drawer, opts = true },
+  { name = "party", mod = party },
+  { name = "map", mod = map },
+  { name = "encounter", mod = encounter },
+  { name = "magnum", mod = magnum },
+  { name = "menu", mod = menu, opts = true },
+}
+
+local page_draw = nil  -- the page's Edit layout button, below
 
 local settings = rq.config.settings({
   title = "Modern UI",
   rows = {
     { kind = "checkbox", key = "on", label = "Modern UI on a quest's map", default = true,
       note = "Off: the game's own map screen, from the next area or at once on a map." },
+    { kind = "checkbox", key = "wide", label = "Wide exploration", default = true,
+      note = { "On a window wider than 4:3, with Drawn at the Window's Size at Everything, a quest's map",
+        "fills the window's width while you explore. Fights, scenes and other screens stay 4:3." } },
+    { kind = "label", dim = true, text = "Move, size or hide the HUD's pieces with Edit layout, here or in the map's menu." },
+    { kind = "label", dim = true, text = "Each window shape keeps its own layout." },
   },
+  draw = function(ui, box)
+    if page_draw then
+      page_draw(ui, box)
+    end
+  end,
 })
 
 local function yes(v)
@@ -150,7 +181,9 @@ end
 -- checkDown starts it with ３Ｄキャラ_マウス移動開始 and its checkClick goes on with
 -- ３Ｄキャラ_マウス移動中, each the one call of the other. The arrows' points and the engine's pad's
 -- (its after hooks on checkDownArrow and checkClickArrow) come from elsewhere, round the game's own
--- middle, and are left as they are.
+-- middle, and are left as they are. CPlayer::CalcMoveVec walks the way from its view's middle and
+-- stands still for a point outside its view, so a point in a wide frame's band (0.12.0) is drawn in
+-- toward the middle, the way kept, until it is inside.
 local function into_view(caller)
   return function(h)
     if ain.stack(2)[2] ~= caller then
@@ -160,8 +193,13 @@ local function into_view(caller)
     if math.type(x) ~= "integer" or math.type(y) ~= "integer" then
       return
     end
-    h.args[1] = GAME.x + (x - SCREEN.x) * GAME.w // SCREEN.w
-    h.args[2] = GAME.y + (y - SCREEN.y) * GAME.h // SCREEN.h
+    local cx, cy = GAME.x + GAME.w / 2, GAME.y + GAME.h / 2
+    local dx = (x - SCREEN.x) * GAME.w / SCREEN.w + GAME.x - cx
+    local dy = (y - SCREEN.y) * GAME.h / SCREEN.h + GAME.y - cy
+    local k = math.min(1, (GAME.w / 2 - 1) / math.max(math.abs(dx), 1e-9),
+      (GAME.h / 2 - 1) / math.max(math.abs(dy), 1e-9))
+    h.args[1] = math.floor(cx + dx * k)
+    h.args[2] = math.floor(cy + dy * k)
   end
 end
 
@@ -175,9 +213,190 @@ local function park_mouse(h)
   end
 end
 
+local offs = nil      -- the hooks' removers while on
+
+-- ---- The wide frame (0.12.0) ----
+-- On a window wider than 4:3, with "Drawn at the Window's Size" at Everything, RQ MOD draws the frame
+-- across the window's whole width while a mod asks (rq.ui.set_wide): the map's 3D, drawn over the
+-- whole screen here, sees past the sides of the game's view, and the pieces stand at the frame's
+-- edges by the wide layout. It is asked only while the player explores, and under the map's own
+-- messages and dialogs; it is let go in a fight (the map's 3D suspended), in the vault and the status
+-- page opened from the map (the footer's mode), when a picture of the game covers the map (a scene,
+-- Config, the save screens) and off the map, where the bands fade to black. The map's colour, laid over its 3D across the game's width, is widened with it.
+
+local WIDE_FADE = 250   -- the bands fade to black over this when it is let go, in ms
+local MAX_ASPECT = 2.4  -- RQ MOD's default: the frame at most this wide for its height
+local LOOK_MS = 200     -- off the walk, what is over the map is looked at this often
+local PLAN_MS = 500     -- while the frame is not shown, the one the window gives read this often
+
+local wide = { asked = false, tint = nil, tint_read = false, look_at = 0, covered = false,
+  plan_at = 0, pl = nil, pr = nil, l = nil, r = nil }
+local wide_override = nil  -- a session's value (the Test Lab's); nil: the player's setting
+
+local function wide_on()
+  if wide_override ~= nil then
+    return wide_override
+  end
+  return settings.get("wide") ~= false
+end
+
+-- A T_Sprite's number while it is made, else nil.
+local function sprite_no(path)
+  local ok, made = pcall(ain.method, path, "T_Sprite@isCreated")
+  if not (ok and yes(made)) then
+    return nil
+  end
+  local ok2, no = pcall(ain.global, path[1], path[2], "m_nSpNo")
+  return ok2 and math.type(no) == "integer" and no > 0 and no or nil
+end
+
+-- Whether the map is out of sight: its 3D suspended (a fight) or not drawn, or a picture of the game
+-- over it as large as the screen (the panel's own picture and the map's colour aside).
+local function map_covered()
+  local ok, sp = pcall(ain.global, "g_sMapMode", "m_Plugin", "m_sp")
+  if not ok or math.type(sp) ~= "integer" then
+    return true
+  end
+  local ok2, held = pcall(ain.method, { "g_sMapMode", "m_Plugin" }, "CReignPlugin@IsSuspend")
+  if ok2 and yes(held) then
+    return true
+  end
+  local base = sprite_no({ "g_sMapParts", "m_spBase" })
+  local seen = false
+  for _, row in ipairs(rq.sprite.scene()) do
+    if not seen then
+      seen = row.kind == "sprite" and row.no == sp
+    elseif (row.kind == "part" or row.kind == "sprite" and row.no ~= base and row.no ~= wide.tint)
+        and row.x <= 8 and row.y <= 8 and row.x + row.w >= 1016 and row.y + row.h >= 600 then
+      return true
+    end
+  end
+  return not seen
+end
+
+-- The vault (18) and the status page (19) opened from the map set the footer's mode (C_StoreItem,
+-- C_Status), and the map reads as walked under them: rq.dungeon.exploring() is true in the vault,
+-- whose picture covers only the screen's right half.
+local function footer_away()
+  local ok, m = pcall(ain.global, "g_sSystemBar", "m_nMode")
+  return ok and (m == 18 or m == 19)
+end
+
+local function wide_want()
+  if not offs or not wide_on() or not on_map() or not parts_active() then
+    return false
+  end
+  if footer_away() then
+    wide.covered, wide.look_at = true, 0
+    return false
+  end
+  if rq.dungeon.exploring() then
+    wide.covered, wide.look_at = false, 0
+    return true
+  end
+  local now = rq.time_ms()
+  if now >= wide.look_at then
+    wide.look_at = now + LOOK_MS
+    wide.covered = map_covered()
+  end
+  return not wide.covered
+end
+
+local function wide_ask(want)
+  if want and not wide.tint_read then
+    wide.tint, wide.tint_read = sprite_no({ "g_sMap", "m_spColor" }), true
+    wide.asked = nil  -- asked again with it
+  end
+  if want == wide.asked then
+    return
+  end
+  wide.asked = want
+  if want then
+    rq.ui.set_wide(true, { fade = WIDE_FADE, stretch = wide.tint and { wide.tint } or nil })
+  else
+    rq.ui.set_wide(false, { fade = WIDE_FADE })
+  end
+end
+
+-- The bands RQ MOD's wide frame has for this window, as it plans them, in game units; nil when the
+-- window gives none (not wider than 4:3, or HD mode not at Everything).
+local function planned()
+  local w = rq.ui.window()
+  local v = w.view
+  if not w.hd or not v or v.y ~= 0 or v.w <= 0 then
+    return nil
+  end
+  local room_l, room_r = v.x, w.pixels_w - v.x - v.w
+  if room_l < 1 or room_r < 1 then
+    return nil
+  end
+  local extra = math.floor(MAX_ASPECT * v.h) - v.w
+  local l, r = room_l, room_r
+  if l + r > extra then
+    l = math.min(room_l, extra // 2)
+    r = math.min(room_r, extra - l)
+    l = math.min(room_l, extra - r)
+  end
+  if l < 1 or r < 1 then
+    return nil
+  end
+  return l * 1024 / v.w, r * 1024 / v.w
+end
+
+local function round3(v)
+  return v and math.floor(v * 1000 + 0.5) / 1000
+end
+
+-- The frame's bands: the frame shown, else (let go, or a transition) the one the window would give,
+-- so the pieces keep their wide places through a fight; nil at 4:3, and with "Wide exploration" off
+-- (the pieces then stay in the game's picture, also when another mod asks for the frame).
+local function frame_bands()
+  if not wide_on() then
+    return nil
+  end
+  local w = rq.ui.wide()
+  if w.shown then
+    return round3(w.left), round3(w.right)
+  end
+  if w.why == "not asked" or w.why == "a transition" then
+    local now = rq.time_ms()
+    if now >= wide.plan_at then
+      wide.plan_at = now + PLAN_MS
+      local l, r = planned()
+      wide.pl, wide.pr = round3(l), round3(r)
+    end
+    return wide.pl, wide.pr
+  end
+  return nil
+end
+
+-- The frame F as a box of whole game units, for the game's walk and wheel boxes.
+local function frame_box()
+  local x, y, w, h = layout.frame()
+  local x0 = math.floor(x)
+  return { x = x0, y = math.floor(y), w = math.ceil(x + w) - x0, h = math.ceil(h) }
+end
+
+local function wide_update()
+  wide_ask(wide_want())
+  local l, r = frame_bands()
+  if l == wide.l and r == wide.r then
+    return
+  end
+  wide.l, wide.r = l, r
+  if l then
+    layout.set_frame(-l, 0, 1024 + l + r, 768, "wide")
+  else
+    layout.set_frame(0, 0, 1024, 768, "43")
+  end
+  if on_map() and parts_active() then
+    walk_box(frame_box())
+    wheel_box(frame_box())
+  end
+end
+
 -- ---- On and off ----
 
-local offs = nil      -- the hooks' removers while on
 local override = nil  -- a session's value (the Test Lab's); nil: the player's setting
 
 local function wanted()
@@ -191,37 +410,48 @@ local function apply()
   if offs then
     return
   end
+  -- The frame first, while no piece runs: they start at their places for the window's shape.
+  wide.tint_read, wide.asked, wide.l, wide.r, wide.plan_at = false, false, nil, nil, 0
+  local ok, l, r = pcall(planned)
+  if ok and l and wide_on() then
+    wide.l, wide.r = round3(l), round3(r)
+    layout.set_frame(-wide.l, 0, 1024 + wide.l + wide.r, 768, "wide")
+  else
+    layout.set_frame(0, 0, 1024, 768, "43")
+  end
   local hook = ain.hook
   offs = {
     hook("CMapMode@Clear", { after = function() set_view(SCREEN) end }),
-    hook("T_Player@clearFlag", { after = function() walk_box(SCREEN) end }),
+    hook("T_Player@clearFlag", { after = function() walk_box(frame_box()) end }),
     hook("マップ部品_作成", { after = function()
+      wide.tint_read = false
       if parts_active() then
         panel(true)
-        wheel_box(SCREEN)
+        wheel_box(frame_box())
       end
     end }),
     hook("T_MapParts@delete", { after = function() wheel_box(GAME) end }),
-    hook("T_Map@setColor", { after = function() colour_place(SCREEN) end }),
+    hook("T_Map@setColor", { after = function()
+      colour_place(SCREEN)
+      wide.tint_read = false
+    end }),
     hook("３Ｄキャラ_マウス移動開始", { before = into_view("T_Player@checkDown") }),
     hook("３Ｄキャラ_マウス移動中", { before = into_view("T_Player@checkClick") }),
     hook("マウス_位置設定", { before = park_mouse, only = { [1] = 408, [2] = 308 } }),
+    rq.on_frame(wide_update),
   }
   colour_size(SCREEN)
   if on_map() and parts_active() then
     view_now(SCREEN)
-    walk_box(SCREEN)
+    walk_box(frame_box())
     panel(true)
-    wheel_box(SCREEN)
+    wheel_box(frame_box())
   end
   trans.start()
-  cards.start()
-  drawer.start({ screen = SCREEN, game = GAME })
-  party.start()
-  map.start()
-  encounter.start()
-  magnum.start()
-  menu.start({ screen = SCREEN, game = GAME })
+  -- a piece the layout hides starts too: it keeps the game's own part hidden and draws nothing
+  for _, p in ipairs(PIECES) do
+    p.mod.start(p.opts and { screen = SCREEN, game = GAME } or nil)
+  end
   rq.log("modern-ui: on")
 end
 
@@ -233,14 +463,16 @@ local function unapply()
     off()
   end
   offs = nil
-  cards.stop()
-  drawer.stop()
-  party.stop()
-  map.stop()
-  encounter.stop()
-  magnum.stop()
-  menu.stop()
+  edit.stop()
+  for _, p in ipairs(PIECES) do
+    p.mod.stop()
+  end
   trans.stop()
+  if wide.asked then
+    rq.ui.set_wide(false, { fade = WIDE_FADE })
+  end
+  wide.asked, wide.l, wide.r = false, nil, nil
+  layout.set_frame(0, 0, 1024, 768, "43")
   colour_size(GAME)
   if on_map() then
     view_now(GAME)
@@ -262,6 +494,51 @@ end
 settings.on_change(function(key)
   if key == "on" then
     sync()
+  end
+end)
+
+-- The page's Edit layout: from Config opened on a quest's map, the edit mode opens once Config shuts
+-- and the map is walked again.
+local edit_asked = false
+
+page_draw = function(ui)
+  local can = offs ~= nil and on_map()
+  if ui.button("Edit layout", { id = "modern-ui-edit-layout", disabled = not can }) and can then
+    edit_asked = true
+    rq.log("modern-ui: the edit mode asked for from Config")
+  end
+  local text = not can and "Open Config from the menu on a quest's map to use it."
+    or edit_asked and "It opens when you close Config." or "Opens on the map when you close Config."
+  ui.label(text, { dim = true })
+end
+
+local function asked_frame()
+  if not edit_asked then
+    return
+  end
+  if not offs or not on_map() then
+    edit_asked = false
+    return
+  end
+  local ok, open = pcall(rq.config.is_open)
+  if (ok and open) or not parts_active() or footer_away() or modal.owner ~= nil or not rq.dungeon.exploring() then
+    return
+  end
+  edit_asked = false
+  edit.open()
+end
+rq.on_frame(asked_frame)
+
+-- A layout's change while on: each piece it names stopped and started again, hidden or not.
+layout.on_change(function(names)
+  if not offs then
+    return
+  end
+  for _, p in ipairs(PIECES) do
+    if names[p.name] then
+      p.mod.stop()
+      p.mod.start(p.opts and { screen = SCREEN, game = GAME } or nil)
+    end
   end
 end)
 
@@ -287,6 +564,24 @@ function M.set_enabled(on, save)
   sync()
 end
 
+---Turns the wide frame's ask on or off, as `set_enabled` does Modern UI (`save == false`: this
+---session only; `set_wide_enabled(nil, false)` gives the setting back).
+function M.set_wide_enabled(on, save)
+  if save == false then
+    wide_override = on
+  else
+    wide_override = nil
+    settings.set("wide", on and true or false)
+  end
+end
+
+---The wide frame as Modern UI sees it: whether it asks, the bands its frame has (nil at 4:3) and
+---whether the map is out of sight.
+function M.wide()
+  return { asked = wide.asked == true, left = wide.l, right = wide.r, covered = wide.covered,
+    tint = wide.tint, on = wide_on() }
+end
+
 ---Whether it is wanted on (the session's value, else the player's setting).
 function M.enabled()
   return wanted()
@@ -298,6 +593,7 @@ function M.active()
 end
 
 M.SCREEN, M.GAME = SCREEN, GAME
+M.wide_update = wide_update   -- for the Test Lab's costs
 M.settings = settings
 M.cards = cards
 M.drawer = drawer
@@ -308,6 +604,8 @@ M.magnum = magnum
 M.menu = menu
 M.modal = require("modal")
 M.trans = trans
+M.layout = layout
+M.edit = edit
 M.load_ms = rq.time_ms() - started
 -- its parts: the pieces' files read, the settings, the hooks placed and the pieces started
 M.load_parts = { requires = required_at - started, settings = sync_at - required_at,

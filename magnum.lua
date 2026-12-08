@@ -26,6 +26,15 @@
 -- magnum row, as Loot Preview has it). Shown while the quest has a Magnum and the map takes input.
 -- The game's gauge is hidden while the map's parts are the map's own, and given back when Modern UI
 -- goes off. Agents find the bar as magnum.
+--
+-- Where it stands (0.11.0): the layout's box for it (layout.lua), read at each start: the plate's top
+-- left and a size from 0.75 to 1.5. It stays on the frame's right edge, as its line is drawn for that
+-- side, so only its height moves, and its legend always opens to its left, toward the frame's middle,
+-- kept inside the frame. Each length is the design's times the size, and the pictures are composed at
+-- twice the size, so HD mode still draws them one to one; the glows are composed at twice the design
+-- and stretched, as the crimson one is 184 layers there and a picture takes 256 at most. At rest the
+-- bar is drawn at the layout's opacity, and whole while the mouse is on it or its legend shows, while
+-- the warning pulses and while a won fight grows it.
 
 local G = {}
 
@@ -33,6 +42,7 @@ local ain, sprite, image, hud, input, agent = rq.ain, rq.sprite, rq.image, rq.hu
 local floor, max, min, abs, cos, pi = math.floor, math.max, math.min, math.abs, math.cos, math.pi
 
 local pic = require("canvas")
+local layout = require("layout")
 local map = require("map")
 local modal = require("modal")
 local trans = require("trans")
@@ -45,8 +55,8 @@ local function r(v)
   return floor(v + 0.5)
 end
 
--- A design length in whole pixels of the pictures (at twice the screen's), so HD mode places them
--- one to one.
+-- A place on the screen in whole pixels of the pictures (two to a pixel of the screen at any size),
+-- so HD mode places them one to one.
 local function px(v)
   return r(v * 2) / 2
 end
@@ -64,9 +74,11 @@ local function ease(k)
   return 1 - u * u * u / 2
 end
 
--- ---- Sizes, in design pixels (the screen's at 1024 by 768); the pictures at twice that ----
+-- ---- Sizes, in design pixels (the screen's at 1024 by 768, the bar at its default place); the
+-- pictures at twice that times the size ----
 
-local K = 2
+local K = 2                              -- the pictures' pixels a design pixel: twice the size, at start()
+local GK = 2                             -- the glows' (0.11.0): at any size, stretched by their sprites
 local Z = 300                            -- "cards"
 local SW = 1024                          -- the screen's width (the 4:3 prototype)
 local BX, BY, BW, BH = SW - 12, 100, 12, 198   -- the plate, right of the area map (its right edge 1012)
@@ -83,7 +95,8 @@ local PW, PH = SW - FX, FY + FH - BY
 local GM = 14                            -- room round the plate for its glows
 local GX, GY = FX - GM, BY - GM
 local GW, GH = SW + GM - GX, FY + FH + GM - GY
-local HITS = { { BX - 4, 96, 16, 206 }, { FX, FY, FW, FH } }   -- what the mouse can rest on
+-- what the mouse can rest on (on the screen, set again at start())
+local HITS = { { BX - 4, 96, 16, 206 }, { FX, FY, FW, FH } }
 local TIP_W, TIP_TAIL = 212, 10          -- the legend, and its tail's reach right of it
 local TIP_TX, TIP_TW = 11, 191           -- its text
 local TIP_TOP = 29.5                     -- the tail's tip under the legend's top
@@ -92,6 +105,22 @@ local TILE = 34                          -- the treasure's tile
 local COUNT_SLOTS = 16                   -- the counts' pictures kept, each under a key of its own
 local TIP_SLOTS = 8
 
+-- Where the bar stands on the screen (0.11.0), set at start() from the layout: the plate's top left,
+-- the size, the opacity at rest, and the tail's tip's reach on the screen. The places above are the
+-- design's with the plate at 1012, 100; a place on the screen is the plate's corner plus the design's
+-- offset from it, times the size, so the default layout puts everything where 0.10.0 had it.
+local OX, OY, S, REST = BX, BY, 1, 1
+local HIDDEN = false               -- hidden by the layout: started, the game's own part kept hidden, nothing drawn
+local AY_LO, AY_HI = AY_MIN, AY_MAX
+
+local function sx(v)
+  return OX + (v - BX) * S
+end
+
+local function sy(v)
+  return OY + (v - BY) * S
+end
+
 -- ---- Times, in ms ----
 
 local FADE_MS = 200                      -- shown and hidden
@@ -99,6 +128,7 @@ local TIP_WAIT, TIP_MS, TIP_SLIDE = 150, 120, 6
 local GROW_MS, GLINT_MS, BUMP_MS = 450, 350, 250
 local SWEEP_EVERY, SWEEP_MS = 1600, 650
 local WARN_MS, PULSE_MS = 300, 1000
+local WON_MS = GROW_MS + GLINT_MS + 1000  -- a won fight keeps the bar whole this long (0.11.0)
 local LOOK_MS = 250                      -- the Magnum read again; while full, the storage's count
 local ASK_MS = 1000                      -- while full, the game asked whether the storage is full
 local INPUT_MS = 250                     -- the map's loop took input this recently
@@ -123,6 +153,7 @@ local NAME_UN_ST = { size = 12, bold = true, color = { r = 195, g = 202, b = 216
 local RULE = { r = 150, g = 180, b = 255, a = 71 }   -- the treasure's line, rgba(150, 180, 255, .28)
 
 local pics = {}
+local pics_k = K                         -- the K they were composed at (0.11.0)
 
 -- The card's double line (10110) cut thin, round a box on its left, its top and its bottom (none on
 -- the screen's edge): the card's own left side, its top, the clean stretch of its bottom and its
@@ -136,12 +167,16 @@ local function line_parts(cv, x, y, w, h)
 end
 
 -- The same line in the encounter bar's full crimson (11383, its rows 1 to 4 across a line), its
--- black outer edge kept.
+-- black outer edge kept. At another size (0.11.0) the line's pixels inside its edge are shared
+-- among the three rows; at size 1 a pixel each.
 local function crimson_parts(cv, x, y, w, h)
   local bx, by, bw, bh = cv:box(x, y, w, h)
-  local lw = LINE * K
+  local lw = r(LINE * K)
   for i, row in ipairs({ 1, 2, 4 }) do
-    cv:add({ cg = 11383, src = { 100, row, 1, 1 }, x = bx + i, y = by + 1, w = 1, h = bh - 2 })
+    local a, b = r((i - 1) * (lw - 1) / 3), r(i * (lw - 1) / 3)
+    if b > a then
+      cv:add({ cg = 11383, src = { 100, row, 1, 1 }, x = bx + 1 + a, y = by + 1, w = b - a, h = bh - 2 })
+    end
   end
   cv:add({ cg = 11383, src = { 100, 1, 1, 4 }, x = bx + 1, y = by + 1, w = bw - 1, h = lw - 1 })
   cv:add({ cg = 11383, src = { 100, 1, 1, 4 }, x = bx + 1, y = by + bh - lw, w = bw - 1, h = lw - 1 })
@@ -164,7 +199,7 @@ end
 local function box_layers(cv, x, y, w, h)
   local bx, by, bw, bh = cv:box(x, y, w, h)
   local black = { r = 0, g = 0, b = 0, a = 255 }
-  local s = 5 * K
+  local s = r(5 * K)
   cv:add({ fill = black, x = bx + s, y = by, w = bw - s, h = bh })
   for j = 0, bh - 1 do
     local left = s * (1 - (j + 0.5) / bh)
@@ -191,54 +226,60 @@ local function base_picture()
   return cv:make(KEY .. "base", PW, PH)
 end
 
--- The game's bar (11316) at the trough's size, shown by a sprite cut from the bottom.
+-- The game's bar (11316) at the trough's size, shown by a sprite cut from the bottom. A picture's
+-- sizes are whole pixels (0.11.0: K is not whole at every size).
 local function bar_picture()
-  return image.compose(KEY .. "bar", { { cg = 11316, x = 0, y = 0, w = BAR_W * K, h = BAR_H * K } },
-    { w = BAR_W * K, h = BAR_H * K })
+  local w, h = r(BAR_W * K), r(BAR_H * K)
+  return image.compose(KEY .. "bar", { { cg = 11316, x = 0, y = 0, w = w, h = h } }, { w = w, h = h })
 end
 
 -- The warning's veil over the bar: 11383's rows laid across the bar's five columns (the mockup's
 -- mg-red), stretched down by the sprite.
 local function red_picture()
-  local layers = {}
+  local layers, k = {}, r(K)
   for i, row in ipairs({ 0, 1, 2, 4, 5 }) do
-    layers[#layers + 1] = { cg = 11383, src = { 100, row, 1, 1 }, x = (i - 1) * K, y = 0, w = K, h = K }
+    local x0, x1 = r((i - 1) * K), r(i * K)
+    layers[#layers + 1] = { cg = 11383, src = { 100, row, 1, 1 }, x = x0, y = 0, w = x1 - x0, h = k }
   end
-  return image.compose(KEY .. "red", layers, { w = BAR_W * K, h = K })
+  return image.compose(KEY .. "red", layers, { w = r(BAR_W * K), h = k })
 end
 
 -- The light rising up the full bar: rgba(255, 255, 230) from clear to 0.7 and back, 34 high.
 local function sweep_picture()
-  local layers, hh = {}, SWEEP_H * K
+  local layers, hh, w = {}, r(SWEEP_H * K), r(BAR_W * K)
   for j = 0, hh - 1 do
     local a = r(0.7 * 255 * (1 - abs(j + 0.5 - hh / 2) / (hh / 2)))
     if a > 0 then
-      layers[#layers + 1] = { fill = { r = 255, g = 255, b = 230, a = a }, x = 0, y = j, w = BAR_W * K, h = 1 }
+      layers[#layers + 1] = { fill = { r = 255, g = 255, b = 230, a = a }, x = 0, y = j, w = w, h = 1 }
     end
   end
-  return image.compose(KEY .. "sweep", layers, { w = BAR_W * K, h = hh })
+  return image.compose(KEY .. "sweep", layers, { w = w, h = hh })
 end
 
 local function white_picture()
+  local w, h = r(BAR_W * K), r(3 * K)
   return image.compose(KEY .. "white", { { fill = { r = 255, g = 255, b = 255, a = 255 }, x = 0, y = 0,
-    w = BAR_W * K, h = 3 * K } }, { w = BAR_W * K, h = 3 * K })
+    w = w, h = h } }, { w = w, h = h })
 end
 
 -- The game's MAX (11315's top letters, the frame's line under them left out).
 local function max_picture()
+  local w, h = r(MAX_W * K), r(MAX_H * K)
   return image.compose(KEY .. "max", { { cg = 11315, src = { 0, 0, MAX_W, MAX_H }, x = 0, y = 0,
-    w = MAX_W * K, h = MAX_H * K } }, { w = MAX_W * K, h = MAX_H * K })
+    w = w, h = h } }, { w = w, h = h })
 end
 
--- A glow round the plate and its foot (the mockup's box-shadows), `spread` pixels out.
+-- A glow round the plate and its foot (the mockup's box-shadows), `spread` pixels out. Composed at
+-- GK at any size and stretched by its sprite (0.11.0): its rings are four layers a composed pixel
+-- of reach, so the crimson one's 184 layers at GK would pass a picture's 256 at the larger sizes' K.
 local function glow_picture(key, color, a, sigma, spread)
   local layers = {}
-  local o = spread * K
+  local o = spread * GK
   for _, b in ipairs({ { BX, BY, BW, BH }, { FX, FY, FW, FH } }) do
-    pic.glow_rings(layers, (b[1] - GX) * K - o, (b[2] - GY) * K - o, b[3] * K + 2 * o, b[4] * K + 2 * o,
-      { { color = color, a = a, sigma = sigma * K } }, 1)
+    pic.glow_rings(layers, (b[1] - GX) * GK - o, (b[2] - GY) * GK - o, b[3] * GK + 2 * o,
+      b[4] * GK + 2 * o, { { color = color, a = a, sigma = sigma * GK } }, 1)
   end
-  return image.compose(KEY .. key, layers, { w = GW * K, h = GH * K })
+  return image.compose(KEY .. key, layers, { w = GW * GK, h = GH * GK })
 end
 
 local MAKE = {
@@ -574,11 +615,12 @@ local function new_sprite(cg, z, extra)
   return sprite.new(t)
 end
 
--- Made with the plate's picture, each given its own at its first showing (its picture composed then).
+-- Made with the plate's picture, each given its own at its first showing (its picture composed then);
+-- each at its design place and size taken to the screen (0.11.0).
 local function make_sprites()
   local base = P("base")
   local function at(z, x, y, w, h)
-    return new_sprite(base, z, { x = x, y = y, w = w, h = h })
+    return new_sprite(base, z, { x = sx(x), y = sy(y), w = w * S, h = h * S })
   end
   st.s = {
     glow = at(Z, GX, GY, GW, GH),
@@ -595,7 +637,7 @@ local function make_sprites()
     count = at(Z + 7, FX + LINE, FY + LINE, FW - LINE, FH - 2 * LINE),
     max = at(Z + 7, MAX_X, MAX_Y, MAX_W, MAX_H),
     max_red = at(Z + 8, MAX_X, MAX_Y, MAX_W, MAX_H),
-    tip = at(Z + 40, 0, 0, TIP_W + TIP_TAIL, 40),
+    tip = new_sprite(base, Z + 40, { x = 0, y = 0, w = (TIP_W + TIP_TAIL) * S, h = 40 }),
   }
   st.set = {}
 end
@@ -756,16 +798,18 @@ local function hide_all()
   st.last = nil
 end
 
-local AGENT = { { id = "magnum", label = "Magnum", rc = { BX, BY, BW, BH } } }
+local AGENT = { { id = "magnum", label = "Magnum", rc = { BX, BY, BW, BH } } }   -- the plate, at start()
 local NO_ADD = { r = 0, g = 0, b = 0 }
 local HOT_ADD = { r = 16, g = 16, b = 16 }   -- the mockup's brightness 1.18, on the marble
 local NO_TINT = { r = 255, g = 255, b = 255 }
-local FILL_SRC = {}                          -- the bar's part for each height, made once
+local FILL_SRC = {}                          -- the bar's part for each height, made once a size
 
+-- The bar's part `f` design pixels high, in the picture's whole pixels.
 local function fill_src(f)
   local s = FILL_SRC[f]
   if not s then
-    s = { x = 0, y = (BAR_H - f) * K, w = BAR_W * K, h = f * K }
+    local y, h = r((BAR_H - f) * K), r(BAR_H * K)
+    s = { x = 0, y = y, w = r(BAR_W * K), h = h - y }
     FILL_SRC[f] = s
   end
   return s
@@ -816,12 +860,12 @@ local function frame()
   local now = rq.time_ms()
   local dt = now - (st.frame_at or now)
   st.frame_at = now
-  if not mine() then
+  if not mine() or HIDDEN then
     if st.shown_on or next(st.agents) then
       hide_all()
       st.shown_on = false
     end
-    st.show_k, st.tip_k, st.tip_held, st.hot = 0, 0, 0, nil
+    st.show_k, st.tip_k, st.tip_held, st.hot, st.rest_k = 0, 0, 0, nil, 0
     st.dirty = true
     return
   end
@@ -872,7 +916,7 @@ local function frame()
   if full and wk < 1 then
     local p = ((now - st.full_at) % SWEEP_EVERY) / SWEEP_MS
     if p < 1 then
-      sweep_y = px(BAR_Y + (BAR_H - SWEEP_H) * (1 - ease(p)))
+      sweep_y = px(sy(BAR_Y) + (BAR_H - SWEEP_H) * S * (1 - ease(p)))
     end
   end
   -- a won fight's glint at the bar's new top, after it grew; the count's jump as it starts
@@ -922,6 +966,16 @@ local function frame()
     st.tip_held = 0
   end
   st.tip_k = target and clamp01((st.tip_held - TIP_WAIT) / TIP_MS) or 0
+  -- (0.11.0) whole while the mouse is on it or its legend shows, while the warning pulses, and from a
+  -- won fight's end (the bar fading in with the value it had) through its growth and a while after;
+  -- else at the layout's opacity at rest, blended over the fade's time
+  local won = min(g.v, n) > st.vt or (st.vt > st.was and now - st.at < WON_MS)
+  if hot or st.tip_k > 0 or wk > 0 or won then
+    st.rest_k = min(1, st.rest_k + dt / FADE_MS)
+  else
+    st.rest_k = max(0, st.rest_k - dt / FADE_MS)
+  end
+  local seen = REST + (1 - REST) * st.rest_k
   -- the agents' bar, given again only when it comes or goes
   local agent_on = st.show_k > 0.5
   if agent_on ~= st.agent_on then
@@ -929,12 +983,12 @@ local function frame()
     st.agent_on = agent_on
   end
   -- ---- the sprites; nothing to set when nothing they show changed ----
-  local na = r(255 * st.show_k)
+  local na = r(255 * st.show_k * seen)
   local wa = r(255 * wk)
   local pa = wa > 0 and r(255 * pulse) or 0
   local ga = r(255 * glint)
-  local ta = st.tip_k > 0 and r(255 * st.tip_k * st.show_k) or 0
-  local ay = max(AY_MIN, min(AY_MAX, my))
+  local ta = st.tip_k > 0 and r(255 * st.tip_k * st.show_k * seen) or 0
+  local ay = max(AY_LO, min(AY_HI, my))
   local l = st.last
   if l and l.na == na and l.hot == hot and l.f == f and l.full == full and l.wa == wa and l.pa == pa
       and l.sweep_y == sweep_y and l.ga == ga and l.sc == sc and l.text == text and l.tip_k == st.tip_k
@@ -975,10 +1029,10 @@ local function frame()
     hide("line_red")
   end
   if f > 0 then
-    local y = BAR_Y + BAR_H - f
-    put("fill", { cg = P("bar"), src = fill_src(f), y = y, h = f, alpha = na, add = add, show = true })
+    local y, h = sy(BAR_Y + BAR_H - f), f * S
+    put("fill", { cg = P("bar"), src = fill_src(f), y = y, h = h, alpha = na, add = add, show = true })
     if wa > 0 then
-      put("veil", { cg = P("red"), y = y, h = f, alpha = r(na * wk * (0.8 + 0.2 * pulse)), add = add,
+      put("veil", { cg = P("red"), y = y, h = h, alpha = r(na * wk * (0.8 + 0.2 * pulse)), add = add,
         show = true })
     else
       hide("veil")
@@ -995,7 +1049,8 @@ local function frame()
   if ga > 0 then
     local y0 = max(0, BAR_H - f - 1)
     local y1 = min(BAR_H, BAR_H - f + 2)
-    put("glint", { cg = P("white"), y = BAR_Y + y0, h = y1 - y0, alpha = r(na * glint), show = y1 > y0 })
+    put("glint", { cg = P("white"), y = sy(BAR_Y + y0), h = (y1 - y0) * S, alpha = r(na * glint),
+      show = y1 > y0 })
   else
     hide("glint")
   end
@@ -1012,17 +1067,23 @@ local function frame()
     hide("max_red")
     local c = count_of(text)
     -- the jump, about a point at 80% of the count (the mockup's transform-origin)
-    local x0, y0, w0, h0 = FX + LINE, FY + LINE, FW - LINE, FH - 2 * LINE
-    local ox, oy = NUM_R - 0.2 * c.w, BOX_Y + BOX_H / 2
+    local x0, y0, w0, h0 = sx(FX + LINE), sy(FY + LINE), (FW - LINE) * S, (FH - 2 * LINE) * S
+    local ox, oy = sx(NUM_R) - 0.2 * c.w * S, sy(BOX_Y) + BOX_H / 2 * S
     put("count", { cg = c.cg, x = ox + (x0 - ox) * sc, y = oy + (y0 - oy) * sc, w = w0 * sc, h = h0 * sc,
       alpha = na, add = add, show = true })
   end
-  -- the legend, left of the bar, its tail's tip at the mouse's height
+  -- the legend, left of the bar (toward the frame's middle, as the bar stays on its right edge), its
+  -- tail's tip at the mouse's height; (0.11.0) that height held where the balloon fits in the frame,
+  -- and the balloon kept inside it
   if ta > 0 then
     local said_now = tip_text(st.vt, n)
     local tp = tip_of({ text = said_now, warn = filled and st.store_full == true, loot = st.loot })
-    local x = BX - 2 - TIP_TAIL - TIP_W + (1 - st.tip_k) * TIP_SLIDE
-    put("tip", { cg = tp.cg, x = px(x), y = px(ay - TIP_TOP), h = tp.h, alpha = ta, show = true })
+    local x = OX - (2 + TIP_TAIL + TIP_W) * S + (1 - st.tip_k) * TIP_SLIDE * S
+    local _, fy, _, fh = layout.frame()
+    local top, th = TIP_TOP * S, tp.h * S
+    local y = max(fy + top, min(fy + fh - th + top, ay)) - top
+    x, y = layout.clamp(px(x), px(y), (TIP_W + TIP_TAIL) * S, th)
+    put("tip", { cg = tp.cg, x = x, y = y, h = th, alpha = ta, show = true })
     st.tip_shown = said_now
   else
     hide("tip")
@@ -1032,16 +1093,48 @@ end
 
 -- ---- On and off ----
 
----Starts the Magnum bar.
+-- The places and sizes the Test Lab reads, on the screen as the bar stands now (0.11.0): the
+-- design's at size 1 in the default place.
+local function export()
+  G.BX, G.BY, G.BW, G.BH = sx(BX), sy(BY), BW * S, BH * S
+  G.FX, G.FY, G.FW, G.FH = sx(FX), sy(FY), FW * S, FH * S
+  G.BAR_X, G.BAR_Y, G.BAR_W, G.BAR_H = sx(BAR_X), sy(BAR_Y), BAR_W * S, BAR_H * S
+  G.MAX_X, G.MAX_Y = sx(MAX_X), sy(MAX_Y)
+  G.TIP_W, G.TIP_TAIL, G.TIP_TOP, G.AY_MIN, G.AY_MAX = TIP_W * S, TIP_TAIL * S, TIP_TOP * S, AY_LO, AY_HI
+end
+
+-- Where the bar stands (0.11.0): the layout's box for it, read at each start (the layout changed, the
+-- piece is stopped and started again), its opacity at rest, and its side. Only the plate's top moves:
+-- its right edge is the frame's. The pictures of another size are composed again.
+local function place()
+  local x, y, w, h, s = layout.box("magnum")
+  OX, OY, S = x, y, s
+  K = 2 * s
+  REST = layout.alpha("magnum")
+  HIDDEN = not layout.shown("magnum")
+  if K ~= pics_k then
+    pics, FILL_SRC, pics_k = {}, {}, K
+  end
+  HITS = { { sx(BX - 4), sy(BY - 4), 16 * S, 206 * S }, { sx(FX), sy(FY), FW * S, FH * S } }
+  AGENT = { { id = "magnum", label = "Magnum", rc = { x, y, w, h } } }
+  AY_LO, AY_HI = sy(AY_MIN), sy(AY_MAX)
+  export()
+  local hs, vs = layout.side("magnum")
+  return { x = x, y = y, w = w, h = h, s = s }, { hs, vs }
+end
+
+---Starts the Magnum bar, where the layout has it.
 function G.start()
   if st then
     return
   end
+  local box, side = place()
   st = {
     show_k = 0, tip_k = 0, tip_held = 0, input_at = -1e9, look_at = 0, dirty = true, agents = {},
     composed = 0, reads = 0, asks = 0, loot_reads = 0, grows = 0, full_at = 0, at = -1e9, was = 0,
     store_at = -1e9, store_look = 0, store_ask = 0,
     counts = { by = {}, n = 0, use = 0 }, tips = { by = {}, n = 0, use = 0 },
+    box = box, side = side, rest_k = 0,
   }
   local hook = ain.hook
   st.offs = {
@@ -1134,7 +1227,7 @@ function G.debug()
   end
   local now = rq.time_ms()
   local out = {
-    on = true, show_k = st.show_k, hot = st.hot == true, tip = st.tip_shown, tip_k = st.tip_k,
+    on = true, hidden = HIDDEN, show_k = st.show_k, hot = st.hot == true, tip = st.tip_shown, tip_k = st.tip_k,
     composed = st.composed + composed, reads = st.reads, asks = st.asks, loot_reads = st.loot_reads,
     grows = st.grows, asked = st.asked, input_age = now - st.input_at, keys_on = st.keys_on,
     mouse_moved = st.mouse_moved, vt = st.vt, was = st.was, n = st.n, store_full = st.store_full,
@@ -1147,6 +1240,9 @@ function G.debug()
     loot = st.loot and { id = st.loot.id, cg = st.loot.cg, name = st.loot.name, seen = st.loot.seen,
       rank = st.loot.rank } or nil,
     sprites = {}, agents = {}, said = {},
+    -- (0.11.0) the layout's box the bar was started in, its side and its opacity at rest
+    box = { x = st.box.x, y = st.box.y, w = st.box.w, h = st.box.h, s = st.box.s },
+    side = { st.side[1], st.side[2] }, rest_alpha = REST, rest_k = st.rest_k,
   }
   if st.s then
     for name, s in pairs(st.s) do
@@ -1219,9 +1315,7 @@ function G.bench(n, m)
   return (t1 - t0) * 1000 / n, (t2 - t1) * 1000 / reads, (t3 - t2) / m, (t4 - t3) / m, (t5 - t4) / m
 end
 
-G.BX, G.BY, G.BW, G.BH, G.FX, G.FY, G.FW, G.FH = BX, BY, BW, BH, FX, FY, FW, FH
-G.BAR_X, G.BAR_Y, G.BAR_W, G.BAR_H, G.MAX_X, G.MAX_Y = BAR_X, BAR_Y, BAR_W, BAR_H, MAX_X, MAX_Y
-G.TIP_W, G.TIP_TAIL, G.TIP_TOP, G.AY_MIN, G.AY_MAX = TIP_W, TIP_TAIL, TIP_TOP, AY_MIN, AY_MAX
+export()
 G.FADE_MS, G.GROW_MS, G.WARN_MS, G.SWEEP_EVERY, G.SWEEP_MS = FADE_MS, GROW_MS, WARN_MS, SWEEP_EVERY,
   SWEEP_MS
 G.WARNING = WARNING

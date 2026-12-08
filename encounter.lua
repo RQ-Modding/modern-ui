@@ -28,6 +28,15 @@
 -- Resume keeps it) and forgotten when the quest ends. The mouse on it lights it and shows its legend
 -- under it. The game's bar is hidden while the map's parts are the map's own, and given back when
 -- Modern UI goes off. Agents find the plate as encounter.
+--
+-- Its place, width, size and opacity at rest come from the layout (0.11.0, layout.lua), read at
+-- each start. At a size the pictures are composed at twice it, so HD mode still draws them one to
+-- one, and every length on the screen is the design's times it; its shadow and glow, blurred rings,
+-- stay composed at twice the design and are stretched. At rest it shows at the layout's opacity,
+-- and whole under the mouse, with its legend, while the bar is full (the lamp's alarm) and for a
+-- moment after its count changes. Its legend opens toward F's middle: under the plate in F's top
+-- half and over it in the bottom half (its tail turned down), from the plate's left edge in F's left
+-- half and up to its right edge in the right half, kept inside F.
 
 local E = {}
 
@@ -37,6 +46,9 @@ local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 local pic = require("canvas")
 local modal = require("modal")
 local trans = require("trans")
+local layout = require("layout")
+
+local NAME = "encounter"               -- its name in the layout
 
 local function yes(v)
   return v == true or v == 1
@@ -46,38 +58,78 @@ local function r(v)
   return floor(v + 0.5)
 end
 
--- A design length in whole pixels of the pictures (at twice the screen's), so HD mode places them
--- one to one.
+-- A length on the screen in whole pixels of the pictures (at twice the screen's), so HD mode places
+-- them one to one: a whole number stays an integer.
 local function px(v)
-  return r(v * 2) / 2
+  local h = r(v * 2)
+  return h % 2 == 0 and h // 2 or h / 2
 end
 
--- ---- Sizes, in design pixels (the screen's at 1024 by 768); the pictures at twice that ----
+-- ---- Sizes, in design pixels (the screen's at 1024 by 768 at size 1); the pictures at twice that ----
 
-local K = 2
+-- The plate's place on the screen, its design width and its size are the layout's, set at each
+-- start (0.11.0); these are the defaults, 0.10.0's. Every other length here is a design one, from
+-- the plate's top left, times S on the screen.
+local S = 1                            -- the layout's size
+local K = 2                            -- the pictures' pixels a design pixel: 2 * S
+local GK = 2                           -- the shadow's and the glow's, at any size: stretched
 local Z = 300                          -- "cards"
-local X, Y, W, H = 12, 6, 230, 34      -- the plate (the mockup's 4:3 one)
+local X, Y, W, H = 12, 6, 230, 34      -- the plate (the mockup's 4:3 one): X, Y on the screen
+local BW, BH = W, H                    -- its width and height on the screen (W and H times S)
 local FRAME = 10                       -- its gold line (the card's 12 pixels drawn in 10)
 local LABEL_X, LABEL_Y, LABEL_W, LABEL_H = 14, 8, 70, 18
 local TR_X, TR_Y, TR_H = 84, 13, 8     -- the trough
-local TR_W = W - 84 - 58               -- 88
-local FILL_W = TR_W - 2                -- the bar inside the trough's line, 6 high
-local BOX_X, BOX_Y, BOX_W = W - 52, 8, 40
-local NUM_X, NUM_Y, NUM_W, NUM_H = W - 52, 6, 40, 20   -- the count's picture over the box
-local NUM_RIGHT = W - 18               -- the count's right edge
+local TR_W, FILL_W                     -- the trough's width and the bar's inside its line, 6 high
+local BOX_X, BOX_Y, BOX_W = nil, 8, 40
+local NUM_X, NUM_Y, NUM_W, NUM_H = nil, 6, 40, 20   -- the count's picture over the box
+local NUM_RIGHT                        -- the count's right edge
 local SH_L, SH_T, SH_R, SH_B = 15, 12, 15, 18   -- room round the plate for its shadow
 local GLOW_M = 3                       -- room round the plate for its glow under the mouse
 local PAD = 3                          -- the mouse finds it this near
-local TIP_X, TIP_Y, TIP_W = X + 2, Y + H + 13, 226   -- the legend under it
+local TIP_W, TIP_GAP = 226, 13         -- the legend, this far under the plate (or over it)
+local TIP_X, TIP_Y = 14, 53            -- its place on the screen: its left, and its top under the
+                                       -- plate or its foot over it (before it is kept inside F)
 local TAIL_X, TAIL_Y = 21, -12.5       -- the tail's place in the legend, before its turn
-local PIC_X, PIC_Y = X - SH_L, Y - SH_T
-local PIC_W, PIC_H = W + SH_L + SH_R, H + SH_T + SH_B
+local TAIL_DX, TAIL_TURN = TAIL_X, 90  -- its place along the legend and its turn, by the side
+local PIC_X, PIC_Y = -SH_L, -SH_T      -- the plate's picture from the plate's top left
+local PIC_W, PIC_H                     -- its size
+local SIDE_H, SIDE_V = "left", "top"   -- the half of F the plate is in (layout.side)
+local REST = 1                         -- the opacity at rest (layout.alpha)
+local HIDDEN = false               -- hidden by the layout: started, the game's own part kept hidden, nothing drawn
 local COUNT_SLOTS = 24                 -- the counts' pictures kept, each under a key of its own
 local TIP_SLOTS = 8
 
+-- The lengths that follow the plate's width (230 by default, 180 to 400): the trough and the bar
+-- grow with it, the box and the count keep to its right end. The bar's width is whole design
+-- pixels, as it is a part of the game's bar of that many pixels.
+local function widths(w)
+  W = w
+  TR_W = W - 84 - 58                   -- 88 at 230
+  FILL_W = floor(TR_W - 2 + 1e-6)      -- 86
+  BOX_X = W - 52
+  NUM_X = W - 52
+  NUM_RIGHT = W - 18
+  PIC_W, PIC_H = W + SH_L + SH_R, H + SH_T + SH_B
+end
+widths(W)
+
+-- A place on the screen: the plate's top left and a design offset times the size.
+local function at_x(dx)
+  return px(X + dx * S)
+end
+
+local function at_y(dy)
+  return px(Y + dy * S)
+end
+
+-- A design length on the screen.
+local function len(d)
+  return px(d * S)
+end
+
 -- ---- Times, in ms ----
 
-local FADE_MS = 200                    -- shown, hidden and greyed (the mockup's)
+local FADE_MS = 200                    -- shown, hidden and greyed (the mockup's), and to the rest's
 local TIP_WAIT, TIP_MS, TIP_SLIDE = 150, 120, 6
 local LAMP_MS = 250                    -- the game's lamp
 local LOOK_MS = 250                    -- the area's fights looked at again
@@ -131,41 +183,53 @@ local GREY = {
 local pics = nil
 
 -- The game's number box: its rows' black box, its right end cut on a slant 5 pixels across (the
--- quest drawer's).
+-- quest drawer's). Whole pixels at any size.
 local function box_picture(w)
-  local hh = 17 * K
+  local hh = r(17 * K)
   local black = { r = 0, g = 0, b = 0, a = 255 }
-  local layers = { { fill = black, x = 0, y = 0, w = (w - 5) * K, h = hh } }
+  local body = r((w - 5) * K)
+  local layers = { { fill = black, x = 0, y = 0, w = body, h = hh } }
   for j = 0, hh - 1 do
     local right = (w - 5 * (j + 0.5) / hh) * K
     local full = floor(right)
-    if full > (w - 5) * K then
-      layers[#layers + 1] = { fill = black, x = (w - 5) * K, y = j, w = full - (w - 5) * K, h = 1 }
+    if full > body then
+      layers[#layers + 1] = { fill = black, x = body, y = j, w = full - body, h = 1 }
     end
     local a = r((right - full) * 255)
     if a > 0 then
       layers[#layers + 1] = { fill = black, x = full, y = j, w = 1, h = 1, alpha = a }
     end
   end
-  return image.compose(KEY .. "box" .. w, layers, { w = w * K, h = hh })
+  return image.compose(KEY .. "box" .. w, layers, { w = r(w * K), h = hh })
 end
 
 -- The plate's shadow (the mockup's box-shadow 0 3px 10px rgba(0,0,0,.6)), round its place in the
--- picture.
+-- picture. Composed at GK at any size and stretched in the plate's pictures: a blur, whose rings at
+-- a larger K would pass compose's layers.
 local function shadow_picture()
   local layers = {}
-  pic.glow_rings(layers, SH_L * K, (SH_T + 3) * K, W * K, H * K,
-    { { color = BLACK, a = 0.6, sigma = 5 * K } }, 1)
-  return image.compose(KEY .. "shadow", layers, { w = PIC_W * K, h = PIC_H * K })
+  pic.glow_rings(layers, SH_L * GK, (SH_T + 3) * GK, r(W * GK), H * GK,
+    { { color = BLACK, a = 0.6, sigma = 5 * GK } }, 1)
+  return image.compose(KEY .. "shadow", layers, { w = r(PIC_W * GK), h = PIC_H * GK })
 end
 
--- The plate's frame, trough and box, on a canvas of the plate's picture.
+-- The shadow on a canvas of the plate's picture: as it is at size 1, else stretched to it.
+local function shadow_layer(cv)
+  if K == GK then
+    cv:pic(pics.shadow, PIC_X, PIC_Y)
+  else
+    cv:part(pics.shadow, nil, PIC_X, PIC_Y, PIC_W, PIC_H)
+  end
+end
+
+-- The plate's frame, trough and box, on a canvas of the plate's picture (the plate's top left at
+-- 0, 0).
 local function plate(cv, veil)
-  cv:card_frame(X, Y, W, H, nil, FRAME)
+  cv:card_frame(0, 0, W, H, nil, FRAME)
   if veil then
     local v = GREY.veil
-    local bx, by, bw, bh = cv:box(X, Y, W, H)
-    local f = FRAME * K
+    local bx, by, bw, bh = cv:box(0, 0, W, H)
+    local f = r(FRAME * K)
     local function col(a)
       return { r = v, g = v, b = v, a = r(a * 255) }
     end
@@ -178,71 +242,78 @@ local function plate(cv, veil)
     if GREY.lines and GREY.line_a > 0 then
       local c = { r = GREY.line, g = GREY.line, b = GREY.line, a = r(GREY.line_a * 255) }
       for _, o in ipairs(GREY.lines) do
-        pic.ring(cv.layers, c, bx + o, by + o, bw - 2 * o, bh - 2 * o)
+        local q = r(o * K / 2)   -- the rows are the pictures' pixels at size 1
+        pic.ring(cv.layers, c, bx + q, by + q, bw - 2 * q, bh - 2 * q)
       end
     end
   end
-  cv:nine(10301, { 15, 40, 305, 11 }, { 1, 1, 1, 1 }, X + TR_X, Y + TR_Y, TR_W, TR_H, 1, true)
+  cv:nine(10301, { 15, 40, 305, 11 }, { 1, 1, 1, 1 }, TR_X, TR_Y, TR_W, TR_H, 1, true)
   if veil then
     -- the trough's line in grey over its own
     local c = { r = GREY.trough, g = GREY.trough, b = GREY.trough, a = 200 }
-    local tx0, ty0, tw0, th0 = cv:box(X + TR_X, Y + TR_Y, TR_W, TR_H)
-    for o = 0, K - 1 do
+    local tx0, ty0, tw0, th0 = cv:box(TR_X, TR_Y, TR_W, TR_H)
+    for o = 0, r(K) - 1 do
       pic.ring(cv.layers, c, tx0 + o, ty0 + o, tw0 - 2 * o, th0 - 2 * o)
     end
   end
-  cv:pic(pics.box, X + BOX_X, Y + BOX_Y)
+  cv:pic(pics.box, BOX_X, BOX_Y)
 end
 
 -- The plate as the mouse finds it on the map: its shadow, frame, trough and box.
 local function base_picture()
   local cv = pic.new(PIC_X, PIC_Y, K)
-  cv:pic(pics.shadow, PIC_X, PIC_Y)
+  shadow_layer(cv)
   plate(cv, false)
   return cv:make(KEY .. "base", PIC_W, PIC_H)
 end
 
 local function label_picture(key, st)
-  local cv = pic.new(X + LABEL_X, Y + LABEL_Y, K)
-  cv:text("Encounter", X + LABEL_X, Y + LABEL_Y, LABEL_W, LABEL_H, st)
+  local cv = pic.new(LABEL_X, LABEL_Y, K)
+  cv:text("Encounter", LABEL_X, LABEL_Y, LABEL_W, LABEL_H, st)
   return cv:make(KEY .. key, LABEL_W, LABEL_H)
 end
 
 -- The count in its box: the steps left, a dash (no random fights) or "!" (full).
 local function count_layers(cv, text, grey)
   if text == DASH then
-    cv:text(DASH, X + BOX_X, Y + NUM_Y + 1, 35, 18, DASH_ST)
+    cv:text(DASH, BOX_X, NUM_Y + 1, 35, 18, DASH_ST)
   elseif text == "!" then
-    cv:text("!", X + BOX_X, Y + NUM_Y + 1, 35, 18, grey and BANG_GREY_ST or BANG_ST)
+    cv:text("!", BOX_X, NUM_Y + 1, 35, 18, grey and BANG_GREY_ST or BANG_ST)
   else
-    cv:text(text, X + BOX_X, Y + NUM_Y + 1, NUM_RIGHT - BOX_X, 18, NUM_ST)
+    cv:text(text, BOX_X, NUM_Y + 1, NUM_RIGHT - BOX_X, 18, NUM_ST)
   end
 end
 
 local function count_picture(slot, text)
-  local cv = pic.new(X + NUM_X, Y + NUM_Y, K)
+  local cv = pic.new(NUM_X, NUM_Y, K)
   count_layers(cv, text, false)
   return cv:make(KEY .. "num-" .. slot, NUM_W, NUM_H)
 end
 
--- Under the mouse: the mockup's drop-shadow(0 0 2px rgba(255,255,255,.45)) round the plate.
+-- Under the mouse: the mockup's drop-shadow(0 0 2px rgba(255,255,255,.45)) round the plate. At GK
+-- at any size, stretched by its sprite, as the shadow.
 local function glow_picture()
   local layers = {}
-  pic.glow_rings(layers, GLOW_M * K, GLOW_M * K, W * K, H * K,
-    { { color = WHITE, a = 0.45, sigma = 1 * K } }, 1)
-  return image.compose(KEY .. "glow", layers, { w = (W + 2 * GLOW_M) * K, h = (H + 2 * GLOW_M) * K })
+  pic.glow_rings(layers, GLOW_M * GK, GLOW_M * GK, r(W * GK), H * GK,
+    { { color = WHITE, a = 0.45, sigma = 1 * GK } }, 1)
+  return image.compose(KEY .. "glow", layers, { w = r((W + 2 * GLOW_M) * GK),
+    h = (H + 2 * GLOW_M) * GK })
 end
 
--- The legend's tail: the navy balloon's (10297), turned up toward the plate by its sprite.
+-- The legend's tail: the navy balloon's (10297), turned up toward the plate by its sprite (down
+-- when the legend opens over it).
 local function tail_picture()
   local cv = pic.new(0, 0, K)
   cv:part(10297, { 0, 43, 14, 19 }, 0, 0, 14, 19)
   return cv:make(KEY .. "tail", 14, 19)
 end
 
+-- The pictures, made again when the size or the width changed since they were made (0.11.0): each
+-- is composed again under its own key.
 local function make_pics()
-  if not pics then
-    pics = { box = box_picture(BOX_W), shadow = shadow_picture() }
+  local sig = K .. "," .. W
+  if not pics or pics.sig ~= sig then
+    pics = { sig = sig, box = box_picture(BOX_W), shadow = shadow_picture() }
     pics.base = base_picture()
     pics.label = label_picture("label", LABEL_ST)
     pics.alarm = label_picture("alarm", ALARM_ST)
@@ -257,16 +328,17 @@ end
 -- made again only when that changes.
 local function grey_picture(v)
   local cv = pic.new(PIC_X, PIC_Y, K)
-  cv:pic(pics.shadow, PIC_X, PIC_Y)
+  shadow_layer(cv)
   plate(cv, true)
   if v.fw > 0 then
+    -- a row a design pixel, its edges rounded so the rows meet at any size
     local rows = v.full and GREY.bar_full or GREY.bar
-    local bx, by, bw = cv:box(X + TR_X + 1, Y + TR_Y + 1, v.fw, 6)
     for i, l in ipairs(rows) do
-      cv:add({ fill = { r = l, g = l, b = l, a = 255 }, x = bx, y = by + (i - 1) * K, w = bw, h = K })
+      local bx, by, bw, bh = cv:box(TR_X + 1, TR_Y + i, v.fw, 1)
+      cv:add({ fill = { r = l, g = l, b = l, a = 255 }, x = bx, y = by, w = bw, h = bh })
     end
   end
-  cv:text("Encounter", X + LABEL_X, Y + LABEL_Y, LABEL_W, LABEL_H,
+  cv:text("Encounter", LABEL_X, LABEL_Y, LABEL_W, LABEL_H,
     v.full and ALARM_GREY_ST or LABEL_GREY_ST)
   count_layers(cv, v.text, true)
   return cv:make(KEY .. "grey", PIC_W, PIC_H)
@@ -480,20 +552,25 @@ local function new_sprite(cg, z, extra)
   return sprite.new(t)
 end
 
+-- Each sprite at its design place times the size from the plate's top left, each picture shown at
+-- its own pixels' half (the glow's stretched).
 local function make_sprites()
   st.s = {
-    grey = new_sprite(pics.base, Z, { x = PIC_X, y = PIC_Y, w = PIC_W, h = PIC_H, tint = {
-      r = GREY.tint, g = GREY.tint, b = GREY.tint } }),
-    base = new_sprite(pics.base, Z + 1, { x = PIC_X, y = PIC_Y, w = PIC_W, h = PIC_H }),
-    fill = new_sprite(11382, Z + 2, { x = X + TR_X + 1, y = Y + TR_Y + 1, w = 1, h = 6,
+    grey = new_sprite(pics.base, Z, { x = at_x(PIC_X), y = at_y(PIC_Y), w = len(PIC_W),
+      h = len(PIC_H), tint = { r = GREY.tint, g = GREY.tint, b = GREY.tint } }),
+    base = new_sprite(pics.base, Z + 1, { x = at_x(PIC_X), y = at_y(PIC_Y), w = len(PIC_W),
+      h = len(PIC_H) }),
+    fill = new_sprite(11382, Z + 2, { x = at_x(TR_X + 1), y = at_y(TR_Y + 1), w = 1, h = len(6),
       src = { x = 0, y = 0, w = 1, h = 6 } }),
-    label = new_sprite(pics.label, Z + 2, { x = X + LABEL_X, y = Y + LABEL_Y, w = LABEL_W,
-      h = LABEL_H }),
-    count = new_sprite(pics.label, Z + 2, { x = X + NUM_X, y = Y + NUM_Y, w = NUM_W, h = NUM_H }),
-    glow = new_sprite(pics.glow, Z + 3, { x = X - GLOW_M, y = Y - GLOW_M, w = W + 2 * GLOW_M,
-      h = H + 2 * GLOW_M }),
+    label = new_sprite(pics.label, Z + 2, { x = at_x(LABEL_X), y = at_y(LABEL_Y), w = len(LABEL_W),
+      h = len(LABEL_H) }),
+    count = new_sprite(pics.label, Z + 2, { x = at_x(NUM_X), y = at_y(NUM_Y), w = len(NUM_W),
+      h = len(NUM_H) }),
+    glow = new_sprite(pics.glow, Z + 3, { x = at_x(-GLOW_M), y = at_y(-GLOW_M),
+      w = len(W + 2 * GLOW_M), h = len(H + 2 * GLOW_M) }),
     tip = new_sprite(pics.glow, Z + 40, { x = TIP_X, y = TIP_Y }),
-    tail = new_sprite(pics.tail, Z + 41, { w = 14, h = 19, rotate = 90, origin = "center" }),
+    tail = new_sprite(pics.tail, Z + 41, { w = len(14), h = len(19), rotate = TAIL_TURN,
+      origin = "center" }),
   }
   st.set = {}
 end
@@ -665,10 +742,20 @@ local function hide_all()
   st.last = nil
 end
 
-local AGENT = { { id = "encounter", label = "Encounter", rc = { X, Y, W, H } } }
+local AGENT = nil                            -- the agents' plate, its box on the screen (at start)
 local NO_ADD = { r = 0, g = 0, b = 0 }
 local HOT_ADD = { r = 16, g = 16, b = 16 }   -- the mockup's brightness 1.18, on the marble
-local FILL_SRC = {}                          -- the bar's part for each width, made once
+local FILL_SRC = {}                          -- the bar's part for each width, made once a start
+
+-- The legend's place at rest for a legend `th` design pixels high (0.11.0): under the plate in
+-- F's top half, over it in the bottom half, its left at TIP_X; then moved inside F.
+local function tip_place(th)
+  local tw, hh = TIP_W * S, th * S
+  local y = SIDE_V == "bottom" and TIP_Y - hh or TIP_Y
+  local x
+  x, y = layout.clamp(TIP_X, y, tw, hh)
+  return px(x), y
+end
 
 local function fill_src(fw)
   local s = FILL_SRC[fw]
@@ -683,12 +770,13 @@ local function frame()
   local now = rq.time_ms()
   local dt = now - (st.frame_at or now)
   st.frame_at = now
-  if not mine() then
+  if not mine() or HIDDEN then
     if st.shown_on or next(st.agents) then
       hide_all()
       st.shown_on = false
     end
     st.show_k, st.tip_k, st.tip_held, st.hot = 0, 0, 0, nil
+    st.wake_k = 0
     st.dirty = true
     return
   end
@@ -732,6 +820,7 @@ local function frame()
       st.shown_on = false
     end
     st.tip_k, st.tip_held, st.hot = 0, 0, nil
+    st.wake_k = 0
     return
   end
   st.shown_on = true
@@ -774,8 +863,8 @@ local function frame()
   -- not while a piece holds the mouse for itself (the menu's open card); st.last below sees it, as
   -- it compares the light and the legend
   local counts = (not keys or st.mouse_moved) and not modal.busy()
-  local target = counts and st.show_k > 0.5 and mx >= X - PAD and mx < X + W + PAD
-    and my >= Y - PAD and my < Y + H + PAD
+  local target = counts and st.show_k > 0.5 and mx >= X - PAD * S and mx < X + BW + PAD * S
+    and my >= Y - PAD * S and my < Y + BH + PAD * S
   if target then
     hud.block_game_input()
   end
@@ -788,8 +877,18 @@ local function frame()
     st.tip_held = 0
   end
   st.tip_k = target and max(0, min(1, (st.tip_held - TIP_WAIT) / TIP_MS)) or 0
+  -- the opacity at rest (0.11.0): whole under the mouse, with the legend and while the lamp blinks
+  -- (full, the game rolling for a fight at each step); else the layout's, blended in the plate's
+  -- fade time. Not at each step, so that it stays faint while the party walks. The plate is never on
+  -- the keys' path.
+  local wk = (target or st.tip_k > 0 or (full and on)) and 1 or 0
+  if st.wake_k ~= wk then
+    st.wake_k = wk > st.wake_k and min(1, st.wake_k + dt / FADE_MS) or max(0, st.wake_k - dt / FADE_MS)
+  end
+  local rest_k = REST + (1 - REST) * st.wake_k
+  st.rest_k = rest_k
   -- ---- the sprites: the grey plate under the plate, so the two looks blend as one ----
-  local A = st.show_k * (1 - 0.4 * st.d)
+  local A = st.show_k * rest_k * (1 - 0.4 * st.d)
   local n = A * (1 - st.d)
   local gk = A * st.d / max(1e-6, 1 - A * (1 - st.d))
   local na, ga = r(n * 255), r(gk * 255)
@@ -801,7 +900,7 @@ local function frame()
   end
   -- nothing to set when nothing it shows changed (most updates: the party stands, or walks less
   -- than a pixel of the bar)
-  local ta = st.tip_k > 0 and r(255 * st.tip_k * st.show_k) or 0
+  local ta = st.tip_k > 0 and r(255 * st.tip_k * st.show_k * rest_k) or 0
   local l = st.last
   if l and l.na == na and l.ga == ga and l.hot == hot and l.full == full and l.lit == lit
       and l.fw == fw and l.text == text and l.tip_k == st.tip_k and l.ta == ta and l.held == g.held then
@@ -824,8 +923,8 @@ local function frame()
     put("label", { cg = full and pics.alarm or pics.label, alpha = r(na * ((full and not lit) and 0.45 or 1)),
       add = add, show = true })
     if fw > 0 then
-      put("fill", { cg = full and 11383 or 11382, src = fill_src(fw), w = fw, alpha = na, add = add,
-        show = true })
+      put("fill", { cg = full and 11383 or 11382, src = fill_src(fw), w = len(fw), alpha = na,
+        add = add, show = true })
     else
       hide("fill")
     end
@@ -843,13 +942,22 @@ local function frame()
     hide("count")
     hide("glow")
   end
-  -- the legend, under the plate, its tail up toward it
+  -- the legend, under the plate, its tail up toward it, sliding down into its place; over the
+  -- plate in F's bottom half, its tail down toward it, sliding up (0.11.0)
   if st.tip_k > 0 then
     local said_now = tip_text(v, g)
     local tp = tip_cg(said_now)
-    local y = TIP_Y - (1 - st.tip_k) * TIP_SLIDE
-    put("tip", { cg = tp.cg, y = px(y), w = TIP_W, h = tp.h, alpha = ta, show = ta > 0 })
-    put("tail", { x = TIP_X + TAIL_X, y = px(y) + TAIL_Y, alpha = ta, show = ta > 0 })
+    local tx, ty = tip_place(tp.h)
+    local y, tail_y
+    if SIDE_V == "bottom" then
+      y = px(ty + (1 - st.tip_k) * TIP_SLIDE * S)
+      tail_y = y + (tp.h - TAIL_Y - 19) * S
+    else
+      y = px(ty - (1 - st.tip_k) * TIP_SLIDE * S)
+      tail_y = y + TAIL_Y * S
+    end
+    put("tip", { cg = tp.cg, x = tx, y = y, w = len(TIP_W), h = len(tp.h), alpha = ta, show = ta > 0 })
+    put("tail", { x = px(tx + TAIL_DX * S), y = px(tail_y), alpha = ta, show = ta > 0 })
     st.tip_shown = said_now
   else
     hide("tip")
@@ -862,16 +970,41 @@ end
 
 local ends_hooked = false   -- rq.quests.on_end has no remover: one callback, for good
 
+-- Its place, width, size, side and opacity from the layout (0.11.0). The plate's top left is kept
+-- on a half pixel, as its pictures' pixels are; the legend's left is from the plate's left edge, or
+-- up to its right edge in F's right half (the same place at the default width), its tail mirrored
+-- along it (the tail's picture keeps its lean: compose cannot mirror it, and the sprite only turns).
+local function measure()
+  local x, y, w, h, s = layout.box(NAME)
+  local hs, vs = layout.side(NAME)
+  S, K = s, 2 * s
+  widths(layout.get(NAME).w or W)
+  X, Y, BW, BH = px(x), px(y), w, h
+  SIDE_H, SIDE_V = hs, vs
+  REST = layout.alpha(NAME)
+  HIDDEN = not layout.shown(NAME)
+  TIP_X = hs == "right" and X + BW - (2 + TIP_W) * S or X + 2 * S
+  TIP_Y = vs == "bottom" and Y - TIP_GAP * S or Y + BH + TIP_GAP * S
+  TAIL_DX = hs == "right" and TIP_W - TAIL_X - 14 or TAIL_X
+  TAIL_TURN = vs == "bottom" and 270 or 90
+  AGENT = { { id = "encounter", label = "Encounter", rc = { X, Y, BW, BH } } }
+  FILL_SRC = {}
+  E.X, E.Y, E.W, E.H, E.FILL_W, E.TIP_X, E.TIP_Y = X, Y, BW, BH, FILL_W, TIP_X, TIP_Y
+  return { x = x, y = y, w = w, h = h, s = s }
+end
+
 ---Starts the encounter bar.
 function E.start()
   if st then
     return
   end
+  local box = measure()
   make_pics()
   st = {
     show_k = 0, d = 0, tip_k = 0, tip_held = 0, input_at = -1e9, look_at = 0, dirty = true,
     agents = {}, composed = 0, reads = 0, marks = 0, ends = 0, full_at = 0, was_full = false,
     counts = { by = {}, n = 0, use = 0 }, tips = { by = {}, n = 0, use = 0 },
+    box = box, wake_k = 0, rest_k = REST,
   }
   if not ends_hooked then
     ends_hooked = true
@@ -972,10 +1105,12 @@ function E.debug()
   end
   local now = rq.time_ms()
   local out = {
-    on = true, look = st.look, show_k = st.show_k, d = st.d, hot = st.hot == true, tip = st.tip_shown,
+    on = true, hidden = HIDDEN, look = st.look, show_k = st.show_k, d = st.d, hot = st.hot == true, tip = st.tip_shown,
     tip_k = st.tip_k, lit = st.lit, walked = st.walked, composed = st.composed, reads = st.reads,
     marks = st.marks, ends = st.ends, asked = st.asked, input_age = now - st.input_at,
     keys_on = st.keys_on, mouse_moved = st.mouse_moved,
+    box = { x = st.box.x, y = st.box.y, w = st.box.w, h = st.box.h, s = st.box.s },
+    side = { SIDE_H, SIDE_V }, rest_alpha = REST, rest_k = st.rest_k, wake_k = st.wake_k,
     game = st.game and { quest = st.game.quest, steps = st.game.steps, fights = st.game.fights,
       held = st.game.held, seen = st.game.seen } or nil,
     v = st.v and { none = st.v.none, full = st.v.full, fw = st.v.fw, text = st.v.text } or nil,
@@ -1065,6 +1200,9 @@ function E.bench(n, m)
   return (t1 - t0) * 1000 / n, (t2 - t1) * 1000 / reads, (t3 - t2) / m, (t4 - t3) / m
 end
 
+-- The plate's box (X, Y, W, H) and the legend's place (TIP_X, TIP_Y) on the screen, and the bar's
+-- full width in design pixels (FILL_W), as the last start had them (0.11.0: from the layout); the
+-- others are design lengths.
 E.X, E.Y, E.W, E.H, E.TR_X, E.TR_Y, E.FILL_W = X, Y, W, H, TR_X, TR_Y, FILL_W
 E.TIP_X, E.TIP_Y, E.TIP_W, E.FADE_MS, E.LAMP_MS, E.SEEN = TIP_X, TIP_Y, TIP_W, FADE_MS, LAMP_MS, SEEN
 E.GREY = GREY

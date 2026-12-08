@@ -12,11 +12,17 @@ place of the game's panel and footer.
 - **On a quest's map**, the 3D fills the whole screen instead of a window in a frame. Walking works
   as before: the mouse held toward a direction anywhere on the screen, a click on a point, the
   arrows, a gamepad. The wheel zooms anywhere over the map.
+- **On a wide window** (16:9, 21:9), the map fills the window's whole width while you explore, and
+  the pieces stand at its edges (RQ MOD 2.87.0, with "Drawn at the Window's Size" at Everything).
+  Fights, scenes and every other screen stay 4:3, the sides black.
 - **The party's cards** along the bottom: the face, the class, the name and level, HP as a bar and
   a number, the equipped skills with their uses, EXP, SPENT when the skills are used up, and the
   marks for poison, stun and near death, with the HP bar pulsing crimson when it runs low. Put the
-  mouse over a card for every skill and its uses; click it for the character's status page. In the
+  mouse over a card for every skill and its uses. Click it for the character's status page. In the
   keys' mode (Space) the arrows go through the cards and Enter opens the status page.
+- **Moving a member**: drag a card onto another to swap their ranks, or onto an empty place, as on
+  the game's own cards. The member keeps its HP and state. With the keys, hold Enter on a card,
+  pick the place with Left and Right and press Enter (Esc cancels). On a gamepad, hold A.
 - **The quest drawer** at the top of the screen: the quest's name, the area's under it and the
   progress. Put the mouse on it and it comes down with the quest's bonuses (achievements, level
   ups, placed enemies defeated, each with its ball lit at its most) and the EXP bonus. When you pick
@@ -25,31 +31,39 @@ place of the game's panel and footer.
 - **The PARTY tab** at the left edge, above the cards: Abandon, Fast Move, Quest Storage and Party
   in one column, shut to their icons until the mouse comes. Open, each row has its key, a short
   legend and its value (Fast Move's ON or OFF, the items in the quest storage, the reinforcements
-  left); a click runs it as the game's button did. P, Q, W and Delete work in the keys' mode as
+  left). A click runs it as the game's button did. P, Q, W and Delete work in the keys' mode as
   before, and the arrows go through the column. An item that goes into the quest storage blinks
   in its cells.
 - **The area map** at the top right: a small square with the areas you have found, where you are and
-  the goal. Click it (or press M in the keys' mode) and it opens over the corner; click it again to
+  the goal. Click it (or press M in the keys' mode) and it opens over the corner. Click it again to
   shut it. In the open map, the mouse on an area names its square as players do (A1 at the top left
   to D4 at the bottom right). A new area blinks in it. Under the open map is the camera's bar:
   Close, Far and the thumb move the camera as the game's bar did, and the wheel, PgUp or PgDn show
   it a moment under the square. On a mod's quest of floors the floor's number and name are on a
   plate under the map.
 - **The encounter bar** at the top left: the steps to the next random fight, a bar that fills as
-  you walk and the steps left in its box; full, it turns red with "!" and blinks. It shows from the
+  you walk and the steps left in its box. Full, it turns red with "!" and blinks. It shows from the
   quest's first area with random fights, and after that an area without them greys it. Put the
   mouse on it for its legend.
 - **The Magnum bar** at the right edge, on a quest with a Magnum: the fights won toward its
-  treasure, filling from the bottom, with "3/8" at its foot. Full, it shows MAX and glows gold; if
+  treasure, filling from the bottom, with "3/8" at its foot. Full, it shows MAX and glows gold. If
   the quest storage is full too (the treasure would be lost), it turns crimson and pulses until you
   make room. Put the mouse on it for its legend, with the treasure when Loot Preview knows it.
 - **The menu** at the top right: a button with SYSTEM's gear. Click it, or press Esc, and a card
   opens under it: SYSTEM (click it and its rows open: Suspend Save, Load, Config, Backlog, Network,
-  Mods, Title Screen and Exit Game; Load is greyed with "no autosave" until there is one), the Vault
-  and Trivia, then your money, charisma, donations and the world. Esc, a right click or a click
-  outside shuts it; with the area map open, Esc shuts the map first. In the keys' mode Z, X and C
+  Mods, Title Screen and Exit Game, with Load greyed and "no autosave" until there is one), the Vault
+  and Trivia, Edit layout, then your money, charisma, donations and the world. Esc, a right click or a click
+  outside shuts it. With the area map open, Esc shuts the map first. In the keys' mode Z, X and C
   work as the footer's keys did, and the arrows and Enter go through the card. Gold you pick up
   flies into the button, with "+N" beside it, and Trivia's NEW shows on it.
+- **Your own layout**: pick Edit layout in the menu, or on Modern UI's Config page (it opens on the
+  map when Config shuts). Every piece is outlined and named. Drag one to move it. It snaps to the
+  edges, the centre lines and the other pieces, and Shift places it freely. The handle on its corner
+  or the wheel sizes it, from 75% to 150% (the cards up to 100%). The bar beside the picked piece
+  has its size, its opacity at rest, Hide and Reset. A piece over another is outlined in red but
+  allowed. The card has four presets (Default, Compact, Spread, Minimal), Reset all, Cancel and
+  Done. Keys: Tab, the arrows (Shift: 10), the numpad's + and -, O for the opacity, H to hide,
+  Enter and Esc. A gamepad works too. A 4:3 window and a wide one each keep their own layout.
 - Every piece fades out while the game shows a message, a question, a scene or another screen, and
   comes back when you can walk again, also under another mod's window over the map (such as Loot
   Preview's).
@@ -61,13 +75,15 @@ place of the game's panel and footer.
 ## Settings
 
 Config, Mods, **Modern UI**: "Modern UI on a quest's map" (on by default). Turned off, the game's own
-map screen comes back at once.
+map screen comes back at once. "Wide exploration" (on by default): on a window wider than 4:3, the
+map fills the whole window while you explore. Off, the map stays 4:3. **Edit layout**: open Config
+from the menu on a quest's map, press it, then close Config. The edit mode opens on the map.
 
 ## Install
 
-Needs RQ MOD 2.86.0 or newer. Put the `modern-ui` folder in the game's `mods` folder.
+Needs RQ MOD 2.87.0 or newer. Put the `modern-ui` folder in the game's `mods` folder.
 
 ## License
 
-MIT, see `LICENSE`. The mod draws the game's own pictures from the game's files while it runs; it
+MIT, see `LICENSE`. The mod draws the game's own pictures from the game's files while it runs. It
 holds none of them.

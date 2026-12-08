@@ -38,6 +38,16 @@
 -- game's pieces are hidden while the map's parts are the map's own, and given back when Modern UI
 -- goes off. Agents find the square as area-show, the open map as area-hide, and the bar's arrows as
 -- camera-close and camera-far.
+--
+-- Its place, size and opacity at rest come from the layout (0.11.0, layout.lua), read at start: the
+-- square is the layout's box, and the map grows from the box's corner nearest the frame's corner on
+-- its side (its top right by default; from the left corner in the frame's left half, upward in its
+-- bottom half), the floor's plate and the camera's bar under it (over it, for a map that grows up
+-- with no room under it), all of it kept inside the frame. Every length is times the size, and the
+-- pictures are composed at twice the screen's at that size. The legends open toward the frame's
+-- middle: at the left, their tail at their right, or at the right with the game's own tail at their
+-- left. At rest the map is as opaque as the layout says, and whole while it is open or opening,
+-- under the mouse or the keys' cursor, while its bar shows or while a new area blinks.
 
 local A = {}
 
@@ -47,6 +57,7 @@ local floor, max, min, abs, ceil = math.floor, math.max, math.min, math.abs, mat
 local pic = require("canvas")
 local modal = require("modal")
 local trans = require("trans")
+local layout = require("layout")
 
 local function yes(v)
   return v == true or v == 1
@@ -64,10 +75,25 @@ end
 
 -- ---- Sizes ----
 
--- In design pixels, the screen's at 1024 by 768; the pictures are composed at twice that.
+-- In design pixels, the screen's at 1024 by 768 at the layout's size 1; the pictures are composed at
+-- twice the screen's, K pixels a design pixel (0.11.0: twice the size, set at start, so they stay
+-- sharp at any size). The square's glow is composed at 2 at any size and stretched, as a blur gains
+-- nothing from more pixels.
+local PX = 2                          -- composed pixels a game unit, HD mode's scale
+local GK = 2                          -- the square's glow
 local K = 2
+local SC = 1                          -- the layout's size, 0.75 to 1.5 (start)
 local Z = 300                         -- "cards"
-local RX, TOP = 1012, 12              -- the map's top right corner, 12 from the screen's edges
+-- The corner the map grows from (0.11.0, from the layout at start): RX and TOP its place, GX -1 for
+-- a map that grows to the left (RX its right edge) or 1 to the right (its left edge), GY 1 down (TOP
+-- its top) or -1 up (its bottom). By default its top right corner, 12 from the screen's edges.
+local RX, TOP = 1012, 12
+local GX, GY = -1, 1
+local TIP_TO = -1                     -- the legends open to the left (-1) or to the right (1)
+local REST_A = 1                      -- the opacity at rest
+local HIDDEN = false               -- hidden by the layout: started, the game's own part kept hidden, nothing drawn
+local F_FOOT = 768                    -- the frame's bottom
+local BOX, SIDE = nil, nil            -- the layout's box and side at start, for the Test Lab
 local MAP = 110                       -- the game's map, 110 by 110
 local QUAD, OPEN = 52, 198            -- the square, and the map open (1.8 times)
 local SWITCH = 90                     -- from this size up the open picture is drawn
@@ -200,27 +226,28 @@ end
 
 -- The square lit (the mockup's drop-shadow(0 0 2px rgba(255,245,100,.9)) drop-shadow(0 0 6px
 -- rgba(255,236,80,.45))), or white on the grey square (drop-shadow(0 0 3px rgba(255,255,255,.55))),
--- in a picture GLOW_M larger on each side, the square's place left clear.
+-- in a picture GLOW_M larger on each side, the square's place left clear; at GK at any size, the
+-- sprite stretched to it.
 local function glow_picture(white)
-  local S = (QUAD + 2 * GLOW_M) * K
-  local o = GLOW_M * K
+  local S = (QUAD + 2 * GLOW_M) * GK
+  local o = GLOW_M * GK
   local layers = {}
-  local glows = white and { { color = WHITE, a = 0.55, sigma = 1.5 * K } } or {
-    { color = { r = 255, g = 236, b = 80 }, a = 0.45, sigma = 3 * K },
-    { color = { r = 255, g = 245, b = 100 }, a = 0.9, sigma = 1 * K },
+  local glows = white and { { color = WHITE, a = 0.55, sigma = 1.5 * GK } } or {
+    { color = { r = 255, g = 236, b = 80 }, a = 0.45, sigma = 3 * GK },
+    { color = { r = 255, g = 245, b = 100 }, a = 0.9, sigma = 1 * GK },
   }
-  glow_rings(layers, o, o, QUAD * K, QUAD * K, glows, 1)
+  glow_rings(layers, o, o, QUAD * GK, QUAD * GK, glows, 1)
   return image.compose(KEY .. (white and "glow-white" or "glow"), layers, { w = S, h = S })
 end
 
 -- An area under the mouse in the open map: the mockup's box-shadow 0 0 0 1px #fff, 0 0 4px 1px
 -- rgba(255,255,255,.75) on the area's square, in the map's pixels at 1.8 times; the square itself
--- left clear.
+-- left clear. At K, as its line is sharp (at the largest size 152 layers of a picture's 256).
 local HOV_M = 14                       -- design pixels round the square
 local function hover_picture()
   local k = OPEN / MAP * K             -- composed pixels a map pixel
   local cell = r(CELL * k)
-  local o = HOV_M * K
+  local o = r(HOV_M * K)               -- whole pixels at any size
   local S = cell + 2 * o
   local layers = {}
   local line = r(k)                    -- the white line, a map pixel
@@ -229,7 +256,7 @@ local function hover_picture()
   for d = 1, line do
     ring(layers, { r = 255, g = 255, b = 255, a = 255 }, o - d, o - d, cell + 2 * d, cell + 2 * d)
   end
-  return image.compose(KEY .. "hover", layers, { w = S, h = S }), S / K
+  return image.compose(KEY .. "hover", layers, { w = S, h = S }), S / K, o / K
 end
 
 -- The camera's bar as the panel draws it: Close, the groove, Far (their second picture under the
@@ -266,7 +293,7 @@ local function plate_picture(w, look)
   local cv = pic.new(-M, -M, K)
   local bx, by, bw, bh = cv:box(0, 0, w, PLATE_H)
   -- the shadow, a pixel down
-  glow_rings(cv.layers, bx, by + K, bw, bh, { { color = { r = 0, g = 0, b = 0 }, a = 0.55,
+  glow_rings(cv.layers, bx, by + r(K), bw, bh, { { color = { r = 0, g = 0, b = 0 }, a = 0.55,
     sigma = 2 * K } }, 1)
   if look == "lit" then
     glow_rings(cv.layers, bx, by, bw, bh, {
@@ -311,11 +338,15 @@ end
 local pics = nil
 
 local function make_pics()
+  if pics and pics.k ~= K then
+    pics = nil   -- another size (0.11.0): each composed again under its key
+  end
   if not pics then
-    local hov, hov_s = hover_picture()
+    local hov, hov_s, hov_m = hover_picture()
     pics = {
+      k = K,
       glow = glow_picture(false), glow_white = glow_picture(true), off = off_picture(false),
-      off_lit = off_picture(true), hover = hov, hover_s = hov_s, navy = pic.navy(),
+      off_lit = off_picture(true), hover = hov, hover_s = hov_s, hover_m = hov_m, navy = pic.navy(),
       bar = {}, thumb = thumb_picture(false), thumb_hot = thumb_picture(true),
     }
     for _, look in ipairs({ "normal", "close", "far", "locked" }) do
@@ -345,16 +376,23 @@ local function wrap(cv, text, w, st)
 end
 
 -- A legend: a title with its keys in the game's mint, and a line or two, in the navy balloon with
--- its tail at the right, toward what it names. Returns the picture and its height.
+-- its tail toward what it names: at its right for a legend that opens to the left, the game's tail
+-- turned column by column, else at its left as the game's balloon has it (0.11.0). Returns the
+-- picture and its height.
 local function tip_picture(key, title, keys, text)
   local cv = pic.new(0, 0, K)
   local lines = wrap(cv, text, TIP_W - 21, TEXT_ST)
   local h = 35 + 14 * #lines
-  cv:nine(pics.navy, { 0, 0, 260, 80 }, { 14, 14, 14, 14 }, 0, 0, TIP_W, h, 1)
-  for j = 0, 13 do
-    cv:part(10297, { 13 - j, 43, 1, 19 }, TIP_W - 4 + j, 8.5, 1, 19)
+  local bx = TIP_TO < 0 and 0 or TIP_TAIL   -- the balloon's left
+  cv:nine(pics.navy, { 0, 0, 260, 80 }, { 14, 14, 14, 14 }, bx, 0, TIP_W, h, 1)
+  if TIP_TO < 0 then
+    for j = 0, 13 do
+      cv:part(10297, { 13 - j, 43, 1, 19 }, TIP_W - 4 + j, 8.5, 1, 19)
+    end
+  else
+    cv:part(10297, { 0, 43, 14, 19 }, 0, 8.5, 14, 19)
   end
-  local x, y = 11, 8
+  local x, y = bx + 11, 8
   local tw = cv:text_width(title, TITLE_ST) or #title * 8
   cv:text(title, x, y, tw + 2, 16, TITLE_ST)
   local kx = x + tw + 6
@@ -658,18 +696,49 @@ local function ramp(x, a, b)
   return max(0, min(1, (x - a) / (b - a)))
 end
 
--- Where everything is at the opening's `e` (0 shut, 1 open, eased).
-local function layout(e)
-  local m = QUAD + (OPEN - QUAD) * e
-  local L = { e = e, m = m, x = RX - m, y = TOP, s = m / MAP }
-  local foot = TOP + m
+-- Where everything is at the opening's `e` (0 shut, 1 open, eased): the map grown from its corner,
+-- and the floor's plate and the camera's bar on the corner's side, under the map (0.11.0: a map
+-- that grows up keeps them under it when they fit above the frame's bottom, else stacks them over
+-- it); then all of it moved inside the frame.
+local function place(e)
+  local m = (QUAD + (OPEN - QUAD) * e) * SC
+  local L = { e = e, m = m, x = GX < 0 and RX - m or RX, y = GY > 0 and TOP or TOP - m, s = m / MAP }
   local pw = st.plate_w0
-  if pw then
-    local w = pw + (max(pw, OPEN) - pw) * e
-    L.plate = { RX - w, foot + 4, w, PLATE_H }
-    foot = foot + 4 + PLATE_H
+  local w = pw and (pw + (max(pw, OPEN) - pw) * e) * SC
+  local bw = BAR_W * SC
+  local under = GY > 0 or TOP + ((pw and 4 + PLATE_H or 0) + 6 + BAR_H) * SC <= F_FOOT
+  if under then
+    local foot = L.y + m
+    if pw then
+      L.plate = { GX < 0 and RX - w or RX, foot + 4 * SC, w, PLATE_H * SC }
+      foot = foot + 4 * SC + PLATE_H * SC
+    end
+    L.bar = { GX < 0 and RX - bw or RX, foot + 6 * SC, bw, BAR_H * SC }
+  else
+    local head = L.y
+    if pw then
+      head = head - 4 * SC - PLATE_H * SC
+      L.plate = { GX < 0 and RX - w or RX, head, w, PLATE_H * SC }
+    end
+    L.bar = { GX < 0 and RX - bw or RX, head - 6 * SC - BAR_H * SC, bw, BAR_H * SC }
   end
-  L.bar = { RX - BAR_W, foot + 6, BAR_W, BAR_H }
+  -- inside the frame: the box round the map, the plate and the bar
+  local b, p = L.bar, L.plate
+  local x0, y0 = min(L.x, b[1]), min(L.y, b[2])
+  local x1, y1 = max(L.x + m, b[1] + b[3]), max(L.y + m, b[2] + b[4])
+  if p then
+    x0, y0 = min(x0, p[1]), min(y0, p[2])
+    x1, y1 = max(x1, p[1] + p[3]), max(y1, p[2] + p[4])
+  end
+  local nx, ny = layout.clamp(x0, y0, x1 - x0, y1 - y0)
+  if nx ~= x0 or ny ~= y0 then
+    local dx, dy = nx - x0, ny - y0
+    L.x, L.y = L.x + dx, L.y + dy
+    b[1], b[2] = b[1] + dx, b[2] + dy
+    if p then
+      p[1], p[2] = p[1] + dx, p[2] + dy
+    end
+  end
   return L
 end
 
@@ -688,7 +757,7 @@ local function known(g, i)
 end
 
 local function thumb_x(L, v, most)
-  return L.bar[1] + GROOVE_X + (most > 0 and RUN * v / most or 0)
+  return L.bar[1] + GROOVE_X * SC + (most > 0 and RUN * SC * v / most or 0)
 end
 
 -- What is under the mouse: "floor", the bar's "close", "far", "thumb", "groove" or "lock", the
@@ -704,13 +773,13 @@ local function hit(L, mx, my, bar_on)
         return "lock"
       end
       local tx = thumb_x(L, st.value, st.most)
-      if inside({ tx, b[2], THUMB_W, BAR_H }, mx, my, 2) then
+      if inside({ tx, b[2], THUMB_W * SC, BAR_H * SC }, mx, my, 2 * SC) then
         return "thumb"
       end
-      if mx < b[1] + GROOVE_X then
+      if mx < b[1] + GROOVE_X * SC then
         return "close"
       end
-      if mx >= b[1] + FAR_X then
+      if mx >= b[1] + FAR_X * SC then
         return "far"
       end
       return "groove"
@@ -779,19 +848,23 @@ local function tip_of(target, cell)
   return { "Camera", { "PgUp", "PgDn" }, "Close or far. The mouse wheel does it too." }
 end
 
--- The legend's anchor: the left edge of what it names, at its middle.
+-- The legend's anchor: the edge of what it names on the side the legend opens (its left by default),
+-- at its middle.
 local function tip_anchor(L, target, cell)
+  local right = TIP_TO > 0
   if target == "floor" then
-    return L.plate[1], L.plate[2] + PLATE_H / 2
+    local p = L.plate
+    return right and p[1] + p[3] or p[1], p[2] + p[4] / 2
   end
   if target == "quad" or target == "map" then
-    return L.x, L.y + L.m / 2
+    return right and L.x + L.m or L.x, L.y + L.m / 2
   end
   if target == "cell" then
     local rc = cell_rect(L, cell)
-    return L.x, rc[2] + rc[4] / 2
+    return right and L.x + L.m or L.x, rc[2] + rc[4] / 2
   end
-  return L.bar[1], L.bar[2] + BAR_H / 2
+  local b = L.bar
+  return right and b[1] + b[3] or b[1], b[2] + b[4] / 2
 end
 
 -- A legend's picture, kept by its text in one of TIP_SLOTS keys: a new text takes a free key, else
@@ -1080,8 +1153,9 @@ end
 
 local function drag_value(L, mx)
   local most = st.game.most
-  local p = mx - (L.bar[1] + GROOVE_X) - st.drag.grab
-  local v = most > 0 and r(max(0, min(RUN, p)) / RUN * most) or 0
+  local run = RUN * SC
+  local p = mx - (L.bar[1] + GROOVE_X * SC) - st.drag.grab
+  local v = most > 0 and r(max(0, min(run, p)) / run * most) or 0
   if v ~= scroll_value() then
     scroll_to(v)
   end
@@ -1102,7 +1176,7 @@ local function frame()
   local now = rq.time_ms()
   local dt = now - (st.frame_at or now)
   st.frame_at = now
-  if not mine() then
+  if not mine() or HIDDEN then
     if st.shown_on or next(st.agents) then
       hide_all()
       st.shown_on = false
@@ -1168,7 +1242,7 @@ local function frame()
     st.k = kt > st.k and min(1, st.k + dt / OPEN_MS) or max(0, st.k - dt / CLOSE_MS)
   end
   local ek = ease(st.k)
-  local L = layout(mapped and ek or 0)
+  local L = place(mapped and ek or 0)
   -- the camera's bar: in the open map, else for a moment after the camera moved
   local wt = now < st.bar_until and 1 or 0
   if st.wheel ~= wt then
@@ -1237,7 +1311,7 @@ local function frame()
       end
     elseif target == "thumb" or target == "groove" then
       local tx = thumb_x(L, st.value, st.most)
-      st.drag = { grab = target == "thumb" and mx - tx or THUMB_W / 2 }
+      st.drag = { grab = target == "thumb" and mx - tx or THUMB_W * SC / 2 }
       st.press = "drag"
       sound("効果音_ドラッグ")
       drag_value(L, mx)
@@ -1305,8 +1379,18 @@ local function frame()
     st.tip_held = st.tip_held + dt
   end
   st.tip_k = tkey and max(0, min(1, (st.tip_held - TIP_WAIT) / TIP_MS)) or 0
+  -- the opacity at rest (0.11.0): whole while the map is open or opening, under the mouse or the
+  -- keys' cursor, held, while its bar shows or while a new area blinks; the layout's at rest, each
+  -- way over the fade's time
+  local full = (open or st.k > 0 or target ~= nil or (keys and st.sel_area) or st.press ~= nil
+    or bar_a > 0 or ev ~= nil) and 1 or 0
+  if not shown then
+    st.full = full
+  elseif st.full ~= full then
+    st.full = full > st.full and min(1, st.full + dt / FADE_MS) or max(0, st.full - dt / FADE_MS)
+  end
   -- ---- the sprites ----
-  local a = r(st.alpha * 255)
+  local a = r(st.alpha * (REST_A + (1 - REST_A) * st.full) * 255)
   st.shown_on = shown
   if not shown then
     hide_all()
@@ -1318,7 +1402,7 @@ local function frame()
   if ev and mapped and ev.area then
     variant = ev.t % 1000 < BLINK_MS and "fresh" or "blank"
   end
-  local size = L.m >= SWITCH and OPEN or QUAD
+  local size = L.m >= SWITCH * SC and OPEN or QUAD
   st.variant, st.size = variant, size
   local mcg
   if mapped then
@@ -1326,7 +1410,7 @@ local function frame()
   else
     mcg = lit and pics.off_lit or pics.off
   end
-  put("map", { cg = mcg, x = px(L.x), y = L.y, w = px(L.m), h = px(L.m), alpha = a, show = true })
+  put("map", { cg = mcg, x = px(L.x), y = px(L.y), w = px(L.m), h = px(L.m), alpha = a, show = true })
   if lit then
     local gs = L.m / QUAD
     put("glow", { cg = mapped and pics.glow or pics.glow_white, x = px(L.x - GLOW_M * gs),
@@ -1339,7 +1423,7 @@ local function frame()
   if target == "cell" and known(g, cell) and L.e >= 0.5 then
     local rc = cell_rect(L, cell)
     local hs = L.s / (OPEN / MAP)
-    local hm = HOV_M * hs
+    local hm = pics.hover_m * hs
     put("hover", { x = px(rc[1] - hm), y = px(rc[2] - hm), w = px(pics.hover_s * hs),
       h = px(pics.hover_s * hs), alpha = a, show = true })
   else
@@ -1357,21 +1441,24 @@ local function frame()
     st.plate_look = look
     local w = L.plate[3]
     local M = PLATE_M
-    local full_px = (p.full + 2 * M) * K
-    -- the halves meet on a whole design pixel: the 1x frame halves a part's source and rounds its
-    -- place, so a join on a half left a column of neither (a dark seam on "F1 Lab Map 1F")
-    local all = min(full_px, r((w + 2 * M) * K))
-    local lw = K * floor(all / (2 * K))
+    local full_px = r((p.full + 2 * M) * K)
+    local ph = r((PLATE_H + 2 * M) * K)
+    -- the halves meet on a whole game unit: the 1x frame halves a part's source and rounds its
+    -- place, so a join on a half left a column of neither (a dark seam on "F1 Lab Map 1F"); a
+    -- picture's pixel is half a game unit at any size
+    local all = min(full_px, r((w / SC + 2 * M) * K))
+    local lw = PX * floor(all / (2 * PX))
     local rw = all - lw
-    local x0 = px(L.plate[1] - M)
-    put("plate_l", { cg = p.looks[look], src = { x = 0, y = 0, w = lw, h = (PLATE_H + 2 * M) * K },
-      x = x0, y = px(L.plate[2] - M), w = lw / K, h = PLATE_H + 2 * M, alpha = a, show = true })
-    put("plate_r", { cg = p.looks[look], src = { x = full_px - rw, y = 0, w = rw,
-      h = (PLATE_H + 2 * M) * K }, x = x0 + lw / K, y = px(L.plate[2] - M), w = rw / K,
-      h = PLATE_H + 2 * M, alpha = a, show = true })
-    put("plate_t", { cg = look == "hot" and p.text_hot or p.text,
-      x = px(L.plate[1] + (w - p.text_w) / 2), y = px(L.plate[2]), w = p.text_w, h = PLATE_H, alpha = a,
+    local x0 = px(L.plate[1] - M * SC)
+    put("plate_l", { cg = p.looks[look], src = { x = 0, y = 0, w = lw, h = ph },
+      x = x0, y = px(L.plate[2] - M * SC), w = lw / PX, h = (PLATE_H + 2 * M) * SC, alpha = a,
       show = true })
+    put("plate_r", { cg = p.looks[look], src = { x = full_px - rw, y = 0, w = rw, h = ph },
+      x = x0 + lw / PX, y = px(L.plate[2] - M * SC), w = rw / PX, h = (PLATE_H + 2 * M) * SC,
+      alpha = a, show = true })
+    put("plate_t", { cg = look == "hot" and p.text_hot or p.text,
+      x = px(L.plate[1] + (w - p.text_w * SC) / 2), y = px(L.plate[2]), w = p.text_w * SC,
+      h = PLATE_H * SC, alpha = a, show = true })
   else
     st.plate_look = nil
     hide("plate_l")
@@ -1390,14 +1477,14 @@ local function frame()
       look = "far"
     end
     st.bar_look = look
-    put("bar", { cg = pics.bar[look], x = L.bar[1], y = px(L.bar[2]), w = BAR_W, h = BAR_H, alpha = ba,
-      show = true })
+    put("bar", { cg = pics.bar[look], x = px(L.bar[1]), y = px(L.bar[2]), w = BAR_W * SC,
+      h = BAR_H * SC, alpha = ba, show = true })
     if g.locked then
       hide("thumb")
     else
       local hot = target == "thumb" or st.press == "drag"
       put("thumb", { cg = hot and pics.thumb_hot or pics.thumb, x = px(thumb_x(L, st.value, st.most)),
-        y = px(L.bar[2]), w = THUMB_W, h = BAR_H, alpha = ba, show = true })
+        y = px(L.bar[2]), w = THUMB_W * SC, h = BAR_H * SC, alpha = ba, show = true })
     end
   else
     st.bar_look = nil
@@ -1410,8 +1497,18 @@ local function frame()
     local c = tip_cg(t)
     local ax, ay = tip_anchor(L, tip_target, tip_cell)
     local ta = r(a * st.tip_k)
-    put("tip", { cg = c.cg, x = px(ax - (TIP_W + 12) + (1 - st.tip_k) * TIP_SLIDE), y = px(ay - 22),
-      w = TIP_W + TIP_TAIL, h = c.h, alpha = ta, show = ta > 0 })
+    -- its tail's point 2 from what it names, sliding out from it; to the right mirrored (0.11.0),
+    -- then inside the frame
+    local tw, th = (TIP_W + TIP_TAIL) * SC, c.h * SC
+    local tx
+    if TIP_TO < 0 then
+      tx = ax - (TIP_W + 12) * SC + (1 - st.tip_k) * TIP_SLIDE * SC
+    else
+      tx = ax + 2 * SC - (1 - st.tip_k) * TIP_SLIDE * SC
+    end
+    local ty
+    tx, ty = layout.clamp(tx, ay - 22 * SC, tw, th)
+    put("tip", { cg = c.cg, x = px(tx), y = px(ty), w = tw, h = th, alpha = ta, show = ta > 0 })
     st.tip_shown = t[1]
   else
     hide("tip")
@@ -1426,9 +1523,10 @@ local function frame()
     list[#list + 1] = { id = "area-hide", label = "Area Display", rc = { L.x, L.y, L.m, L.m } }
   end
   if bar_a > 0.5 then
-    list[#list + 1] = { id = "camera-close", label = "Camera Close", rc = { L.bar[1], L.bar[2], 40, BAR_H } }
-    list[#list + 1] = { id = "camera-far", label = "Camera Far", rc = { L.bar[1] + FAR_X, L.bar[2], 40,
-      BAR_H } }
+    list[#list + 1] = { id = "camera-close", label = "Camera Close", rc = { L.bar[1], L.bar[2], 40 * SC,
+      BAR_H * SC } }
+    list[#list + 1] = { id = "camera-far", label = "Camera Far", rc = { L.bar[1] + FAR_X * SC, L.bar[2],
+      40 * SC, BAR_H * SC } }
   end
   agents_set(list)
 end
@@ -1489,8 +1587,25 @@ function A.start()
   if st then
     return
   end
+  -- its place, size and opacity at rest from the layout (0.11.0): the corner it grows from is the
+  -- box's on the frame's nearer side, and its legends open toward the frame's middle
+  local bx, by, bw, bh, s = layout.box("map")
+  local hs, vs = layout.side("map")
+  local _, fy, _, fh = layout.frame()
+  SC, K = s, PX * s
+  GX = hs == "right" and -1 or 1
+  GY = vs == "top" and 1 or -1
+  RX = GX < 0 and bx + bw or bx
+  TOP = GY > 0 and by or by + bh
+  TIP_TO = hs == "right" and -1 or 1
+  REST_A = layout.alpha("map")
+  HIDDEN = not layout.shown("map")
+  F_FOOT = fy + fh
+  BOX, SIDE = { x = bx, y = by, w = bw, h = bh, s = s }, { hs, vs, h = hs, v = vs }
+  A.RX, A.TOP = RX, TOP
   make_pics()
   st = {
+    full = 0,
     alpha = 0, k = 0, wheel = 0, tip_k = 0, tip_held = 0, input_at = -1e9, hold_until = -1e9,
     bar_until = -1e9, look_at = 0, dirty = true, agents = {}, seen = {}, floor_cache = {}, maps = {},
     tips = {}, tip_n = 0, tip_use = 0, composed = 0, events = 0, runs = 0, toggles = 0, steps = 0,
@@ -1624,7 +1739,7 @@ function A.debug()
   end
   local now = rq.time_ms()
   local out = {
-    on = true, alpha = st.alpha, k = st.k, wheel = st.wheel, bar_a = st.bar_a, hot = st.hot,
+    on = true, hidden = HIDDEN, alpha = st.alpha, k = st.k, wheel = st.wheel, bar_a = st.bar_a, hot = st.hot,
     hot_cell = st.hot_cell, lit = st.lit, sel_area = st.sel_area, press = st.press,
     variant = st.variant, size = st.size, plate_look = st.plate_look, bar_look = st.bar_look,
     pending = st.pending ~= nil, tip = st.tip_shown, tip_k = st.tip_k, bar_only = st.bar_only,
@@ -1640,6 +1755,12 @@ function A.debug()
     layout = st.L and { e = st.L.e, m = st.L.m, x = st.L.x, y = st.L.y,
       plate = st.L.plate and { table.unpack(st.L.plate) } or nil, bar = { table.unpack(st.L.bar) } } or nil,
     sprites = {}, agents = {}, sounds = {}, said = {},
+    -- the layout's (0.11.0): its box and side at start, the opacity at rest, how whole it is now (0
+    -- at rest, 1 whole), and the corner it grows from with its ways
+    box = { x = BOX.x, y = BOX.y, w = BOX.w, h = BOX.h, s = BOX.s },
+    side = { SIDE[1], SIDE[2], h = SIDE.h, v = SIDE.v },
+    rest_alpha = REST_A, full = st.full,
+    corner = { x = RX, y = TOP, gx = GX, gy = GY, tip = TIP_TO },
   }
   if st.s then
     for name, s in pairs(st.s) do
@@ -1753,6 +1874,8 @@ function A.bench(n)
   return (t1 - t0) * 1000 / n, (t2 - t1) * 1000 / reads
 end
 
+-- RX and TOP the corner the map grows from, the default's until start sets the layout's (0.11.0);
+-- the rest design sizes, at the layout's size 1 (debug's box.s).
 A.RX, A.TOP, A.QUAD, A.OPEN, A.MAP, A.BAR_W, A.BAR_H = RX, TOP, QUAD, OPEN, MAP, BAR_W, BAR_H
 A.GROOVE_X, A.FAR_X, A.THUMB_W, A.RUN, A.PLATE_H = GROOVE_X, FAR_X, THUMB_W, RUN, PLATE_H
 A.EVENT_MS, A.BAR_MS, A.OPEN_MS, A.CLOSE_MS = EVENT_MS, BAR_MS, OPEN_MS, CLOSE_MS

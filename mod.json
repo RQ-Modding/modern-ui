@@ -3,7 +3,7 @@
   "id": "modern-ui",
   "name": "Modern UI",
   "author": "Moru Zerinho6",
-  "version": "0.9.0",
-  "loader": "2.86.0",
+  "version": "0.13.0",
+  "loader": "2.87.0",
   "priority": 0
 }

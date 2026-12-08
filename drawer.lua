@@ -29,6 +29,13 @@
 -- ＋１玉点灯, and the drawer goes back up. The game's flight still plays, off the screen, for its
 -- sound and for what waits on its end. The game's panel part and the area's name are hidden while
 -- the map's parts are the map's own, and given back when Modern UI goes off.
+--
+-- Its place, size and opacity at rest come from the layout (0.11.0, layout.lua), read when it
+-- starts. It moves along the top edge alone: its left is the layout's, its top as before times its
+-- size (closed at -118, open at 0, from the layout's top). Its pictures are composed at twice its
+-- size, so they stay sharp, and every sprite, offset, hit box and flight's landing is times it. At
+-- rest it shows at the layout's opacity, and whole while it is down (by the mouse or by an act) or
+-- under the mouse. It has no popup to turn toward the screen's middle.
 
 local D = {}
 
@@ -39,6 +46,9 @@ local atan, cos, sin, pi = math.atan, math.cos, math.sin, math.pi
 local pic = require("canvas")
 local modal = require("modal")
 local trans = require("trans")
+local layout = require("layout")
+
+local NAME = "drawer"   -- its name in the layout
 
 local function yes(v)
   return v == true or v == 1
@@ -50,16 +60,26 @@ end
 
 -- ---- Sizes ----
 
--- Laid out as the mockup lays it, in design pixels that are the screen's at 1024 by 768; the
--- pictures are composed at twice that, so HD mode draws them one to one.
-local K = 2
+-- Laid out as the mockup lays it, in design pixels that are the screen's at 1024 by 768 at size 1;
+-- the pictures are composed at twice that, so HD mode draws them one to one.
+local K = 2                      -- composed pixels a design pixel: twice its size (start)
 local W, H = 300, 183            -- the drawer
-local X = (1024 - W) / 2         -- its left
+local X = (1024 - W) / 2         -- its left on the screen (the layout's, start)
 local PX, PY = -8, 0             -- its picture's top left: room for its shadow
 local PW, PH = W + 16, H + 8
 local CLOSED, OPEN = -118, 0     -- its top: the handle alone, and all of it
 local Z = 300                    -- "cards"
 local Z_FLY = 340                -- the flights, over it
+
+-- From the layout at start (0.11.0): its size, its top when open (the layout's top), its top closed
+-- and open on the screen, its opacity at rest, the half of the screen it is in, and the box read.
+local SIZE = 1
+local Y0 = 0
+local CLOSED_Y, OPEN_Y = CLOSED, OPEN
+local REST = 1
+local HIDDEN = false               -- hidden by the layout: started, the game's own part kept hidden, nothing drawn
+local SIDE_H, SIDE_V = "right", "top"
+local BOX = nil
 
 local ROWS = { "ach", "lv", "def", "exp" }
 local TOP = { ach = 14, lv = 40, def = 66, exp = 92 }
@@ -165,7 +185,7 @@ local pics = nil
 -- pixels across), drawn row by row as a picture cannot be cut round, each row's two ends as much of
 -- their pixel as the circle covers.
 local function slot_picture()
-  local S = SLOT * K
+  local S = r(SLOT * K)   -- whole pixels at any size (0.11.0)
   local R = S / 2
   local CX, CY, SR = 1000, 364, 18.5
   local f = SR / R
@@ -198,28 +218,31 @@ local function slot_picture()
   return image.compose(KEY .. "slot", layers, { w = S, h = S })
 end
 
--- The game's number box: its rows' black box, its right end cut on a slant 5 pixels across.
+-- The game's number box: its rows' black box, its right end cut on a slant 5 pixels across. In
+-- whole composed pixels, as a layer takes them, at any size (0.11.0).
 local function box_picture(w)
-  local hh = 17 * K
+  local hh = r(17 * K)
+  local b0 = floor((w - 5) * K)   -- where the slant starts
   local black = { r = 0, g = 0, b = 0, a = 255 }
-  local layers = { { fill = black, x = 0, y = 0, w = (w - 5) * K, h = hh } }
+  local layers = { { fill = black, x = 0, y = 0, w = b0, h = hh } }
   for j = 0, hh - 1 do
     local right = (w - 5 * (j + 0.5) / hh) * K
     local full = floor(right)
-    if full > (w - 5) * K then
-      layers[#layers + 1] = { fill = black, x = (w - 5) * K, y = j, w = full - (w - 5) * K, h = 1 }
+    if full > b0 then
+      layers[#layers + 1] = { fill = black, x = b0, y = j, w = full - b0, h = 1 }
     end
     local a = r((right - full) * 255)
     if a > 0 then
       layers[#layers + 1] = { fill = black, x = full, y = j, w = 1, h = 1, alpha = a }
     end
   end
-  return image.compose(KEY .. "box" .. w, layers, { w = w * K, h = hh })
+  return image.compose(KEY .. "box" .. w, layers, { w = r(w * K), h = hh })
 end
 
+-- Composed again when the size changed (its keys are the same at every size).
 local function make_pics()
-  if not pics then
-    pics = { slot = slot_picture(), box62 = box_picture(62), box50 = box_picture(50) }
+  if not pics or pics.k ~= K then
+    pics = { k = K, slot = slot_picture(), box62 = box_picture(62), box50 = box_picture(50) }
   end
   return pics
 end
@@ -390,8 +413,9 @@ local function mine()
   return on_map() and parts_active()
 end
 
+-- The fade times the opacity at rest's share now (st.mix, 1 with the layout's opacity at 1).
 local function alpha_now()
-  return r(st.alpha * 255)
+  return r(st.alpha * st.mix * 255)
 end
 
 local function each_sprite(fn)
@@ -486,8 +510,8 @@ local function make_icons(k)
   if alive(fl.icon) then fl.icon:remove() end
   local px, py = path_at(f, f.frame)
   local made = isolated(f.file, function(id) return id ~= f.icon end, {
-    { x = ICON_X[k] - PX - px, y = TOP[k] + 13 - PY - py, origin = { x = px, y = py }, scale = f.scale,
-      attach = { sprite = st.base }, z = 1, alpha = alpha_now() },
+    { x = (ICON_X[k] - PX) * SIZE - px, y = (TOP[k] + 13 - PY) * SIZE - py, origin = { x = px, y = py },
+      scale = f.scale * SIZE, attach = { sprite = st.base }, z = 1, alpha = alpha_now() },
     { x = 0, y = 0, z = Z_FLY + 1, show = false },
   })
   rw.icon, fl.icon = made[1], made[2]
@@ -519,7 +543,7 @@ end
 local function make_anim(k)
   local rw = st.rows[k]
   local ok, s = pcall(sprite.new, { flash = BALL, sound = false, origin = { x = 40, y = 40 },
-    scale = SLOT / 37, x = SLOT_X - PX - 40, y = TOP[k] + 13 - PY - 40,
+    scale = SLOT / 37 * SIZE, x = (SLOT_X - PX) * SIZE - 40, y = (TOP[k] + 13 - PY) * SIZE - 40,
     attach = { sprite = st.base }, z = 5, show = false, alpha = alpha_now() })
   if ok then
     rw.anim = s
@@ -580,8 +604,8 @@ local function show_num(k, roll)
   if alive(rw.num) then
     rw.num:set({ cg = cg })
   else
-    rw.num = sprite.new({ cg = cg, x = NUM_X - PX, y = TOP[k] - PY, w = NUM_W, h = NUM_H,
-      attach = { sprite = st.base }, z = 2, alpha = alpha_now() })
+    rw.num = sprite.new({ cg = cg, x = (NUM_X - PX) * SIZE, y = (TOP[k] - PY) * SIZE, w = NUM_W * SIZE,
+      h = NUM_H * SIZE, attach = { sprite = st.base }, z = 2, alpha = alpha_now() })
   end
 end
 
@@ -593,9 +617,10 @@ local function show_ball(k)
   local rw = st.rows[k]
   local want = lit_of(st.shown[k]) and not rw.anim_on
   if want and not alive(rw.ball) then
-    local bs = r(SLOT * 32 / 37)
-    rw.ball = sprite.new({ cg = 11304, x = SLOT_X - bs / 2 - PX, y = TOP[k] + 13 - bs / 2 - PY,
-      w = bs, h = bs, attach = { sprite = st.base }, z = 3, alpha = alpha_now() })
+    local bs = r(SLOT * 32 / 37) * SIZE
+    rw.ball = sprite.new({ cg = 11304, x = (SLOT_X - PX) * SIZE - bs / 2,
+      y = (TOP[k] + 13 - PY) * SIZE - bs / 2, w = bs, h = bs, attach = { sprite = st.base }, z = 3,
+      alpha = alpha_now() })
   elseif not want and alive(rw.ball) then
     rw.ball:remove()
     rw.ball = nil
@@ -625,12 +650,12 @@ local function show_bar(now)
   elseif s.prog < 90 then
     st.bar_blink_at = nil
   end
-  local opts = { src = { x = 0, y = 0, w = max(1, r(189 * p)), h = 6 }, w = max(0.5, 220 * p),
+  local opts = { src = { x = 0, y = 0, w = max(1, r(189 * p)), h = 6 }, w = max(0.5, 220 * p) * SIZE,
     show = bar_shown(now) }
   if alive(st.fill) then
     st.fill:set(opts)
   else
-    opts.cg, opts.x, opts.y, opts.h = 11303, 25 - PX, HANDLE + 42 - PY, 6
+    opts.cg, opts.x, opts.y, opts.h = 11303, (25 - PX) * SIZE, (HANDLE + 42 - PY) * SIZE, 6 * SIZE
     opts.attach, opts.z, opts.alpha = { sprite = st.base }, 2, alpha_now()
     st.fill = sprite.new(opts)
   end
@@ -640,8 +665,8 @@ local function show_bar(now)
   if alive(st.pct) then
     st.pct:set({ cg = cg })
   else
-    st.pct = sprite.new({ cg = cg, x = PCT_X - PX, y = PCT_Y - PY, w = PCT_W, h = PCT_H,
-      attach = { sprite = st.base }, z = 2, alpha = alpha_now() })
+    st.pct = sprite.new({ cg = cg, x = (PCT_X - PX) * SIZE, y = (PCT_Y - PY) * SIZE, w = PCT_W * SIZE,
+      h = PCT_H * SIZE, attach = { sprite = st.base }, z = 2, alpha = alpha_now() })
   end
 end
 
@@ -652,8 +677,8 @@ local function show_base()
     st.base:set({ cg = st.base_cg })
     return
   end
-  st.base = sprite.new({ cg = st.base_cg, x = X + PX, y = st.y_now + PY, w = PW, h = PH, z = Z,
-    alpha = alpha_now(), show = st.alpha > 0 })
+  st.base = sprite.new({ cg = st.base_cg, x = X + PX * SIZE, y = st.y_now + PY * SIZE, w = PW * SIZE,
+    h = PH * SIZE, z = Z, alpha = alpha_now(), show = st.alpha > 0 })
   st.y_set = st.y_now
   -- the sprites on it went with the one before
   for _, k in ipairs(ROWS) do
@@ -776,8 +801,9 @@ local function land(act, quick)
       if alive(rw.plus) then
         rw.plus:set({ cg = cg, show = false })
       else
-        rw.plus = sprite.new({ cg = cg, x = PLUS_X - PX, y = TOP[k] - PY, w = PLUS_W, h = NUM_H,
-          attach = { sprite = st.base }, z = 4, alpha = alpha_now(), show = false })
+        rw.plus = sprite.new({ cg = cg, x = (PLUS_X - PX) * SIZE, y = (TOP[k] - PY) * SIZE,
+          w = PLUS_W * SIZE, h = NUM_H * SIZE, attach = { sprite = st.base }, z = 4,
+          alpha = alpha_now(), show = false })
       end
     end
   end
@@ -808,19 +834,19 @@ function finish(act)
   end
 end
 
--- The drawer's top for the act now, before the hover's.
+-- The drawer's top on the screen for the act now, before the hover's.
 local function act_top(act, t)
-  local open = REVEAL[act.top]
+  local open = Y0 + REVEAL[act.top] * SIZE
   if t < T_DROP then
     return act.y0 + (open - act.y0) * ease_out(max(0, t) / T_DROP)
   elseif t < T_RISE_AT then
     return open
   end
-  return open + (CLOSED - open) * ease_in_out(min(1, (t - T_RISE_AT) / T_RISE))
+  return open + (CLOSED_Y - open) * ease_in_out(min(1, (t - T_RISE_AT) / T_RISE))
 end
 
 -- A flight's path turned and scaled from its start over the party (the game's view's point on the
--- whole screen) to its row's number, on the drawer where it stands now.
+-- whole screen) to its row's number, on the drawer where it stands now and at its size.
 local function mapper(k)
   local f = FLY[k]
   local sx, sy = path_at(f, START)
@@ -828,7 +854,7 @@ local function mapper(k)
   local s, g = st.screen, st.game_view
   local s2x = s.x + (sx - g.x) * s.w / g.w
   local s2y = s.y + (sy - g.y) * s.h / g.h
-  local e2x, e2y = X + HIT_X[k], st.y_now + TOP[k] + 12.5
+  local e2x, e2y = X + HIT_X[k] * SIZE, st.y_now + TOP[k] * SIZE + 12.5 * SIZE
   local vx, vy, wx, wy = ex - sx, ey - sy, e2x - s2x, e2y - s2y
   local kk = sqrt(wx * wx + wy * wy) / sqrt(vx * vx + vy * vy)
   local th = atan(wy, wx) - atan(vy, vx)
@@ -843,8 +869,15 @@ local function step_flights(act, t, show)
     if alive(fl.icon) then
       local px, py = path_at(f, n)
       local dx, dy = px - sx, py - sy
-      fl.icon:set({ x = s2x + c * dx - s * dy - px, y = s2y + s * dx + c * dy - py, show = show,
-        alpha = alpha_now() })
+      local spec = { x = s2x + c * dx - s * dy - px, y = s2y + s * dx + c * dy - py, show = show,
+        alpha = alpha_now() }
+      -- at another size (0.11.0) the icon goes from the game's size over the party to the
+      -- drawer's at its number, about its point on the path
+      if SIZE ~= 1 then
+        spec.origin = { x = px, y = py }
+        spec.scale = 1 + (SIZE - 1) * min(1, max(0, (n - START) / (LAST - START)))
+      end
+      fl.icon:set(spec)
     end
     if alive(fl.spark) then
       fl.spark:set({ origin = { x = sx, y = sy }, x = s2x - sx, y = s2y - sy, rotate = th * 180 / pi,
@@ -1023,11 +1056,12 @@ local function frame()
   st.frame_at = now
   local ok, f = pcall(rq.speed.get)
   st.gclock = st.gclock + dt * (ok and f or 1)
-  if not mine() then
+  if not mine() or HIDDEN then
     if st.base_shown or st.act then
       hide_all()
     end
     st.alpha, st.hv, st.read_at, st.pend_at = 0, 0, 0, nil
+    st.full, st.mix = 0, REST
     return
   end
   if now >= st.read_at then
@@ -1087,7 +1121,7 @@ local function frame()
   local over = false
   if want and st.alpha > 0 and not modal.busy() then
     local mx, my = input.mouse()
-    over = mx >= X and mx < X + W and my >= 0 and my < st.y_now + H
+    over = mx >= X and mx < X + W * SIZE and my >= Y0 and my < st.y_now + H * SIZE
     if over then
       hud.block_game_input()
     end
@@ -1099,11 +1133,23 @@ local function frame()
   end
   -- where it stands
   local act = st.act
-  st.y_base = act and act_top(act, st.gclock - act.g0) or CLOSED
-  st.y_now = st.y_base + (OPEN - st.y_base) * ease_out(st.hv)
+  st.y_base = act and act_top(act, st.gclock - act.g0) or CLOSED_Y
+  st.y_now = st.y_base + (OPEN_Y - st.y_base) * ease_out(st.hv)
   if st.y_now ~= st.y_set then
     st.y_set = st.y_now
-    st.base:set({ y = st.y_now + PY })
+    st.base:set({ y = st.y_now + PY * SIZE })
+  end
+  -- the opacity at rest (0.11.0): whole while it is down (by the mouse or an act) or under the
+  -- mouse, else the layout's, blended over the fade's time
+  local full_to = (over or act ~= nil or st.y_now > CLOSED_Y) and 1 or 0
+  if st.full ~= full_to then
+    local step = FADE_MS <= 0 and 1 or dt / FADE_MS
+    st.full = full_to > st.full and min(1, st.full + step) or max(0, st.full - step)
+  end
+  local mix = REST + (1 - REST) * st.full
+  if mix ~= st.mix then
+    st.mix = mix
+    set_alpha()
   end
   if act then
     step_act(act, want and st.alpha > 0)
@@ -1121,16 +1167,26 @@ end
 -- ---- On and off ----
 
 ---Starts the drawer. `opts.screen` is the 3D view's box on the screen and `opts.game` the game's
----own, for where the party stands.
+---own, for where the party stands. Its place, size and opacity at rest are the layout's now.
 function D.start(opts)
   if st then
     return
   end
+  -- the layout's box (0.11.0): its left, its top when open and its size; the rest from them
+  local bx, by, bw, bh, bs = layout.box(NAME)
+  X, Y0, SIZE = bx, by, bs
+  K = 2 * bs
+  CLOSED_Y, OPEN_Y = by + CLOSED * bs, by + OPEN * bs
+  REST = layout.alpha(NAME)
+  HIDDEN = not layout.shown(NAME)
+  SIDE_H, SIDE_V = layout.side(NAME)
+  BOX = { x = bx, y = by, w = bw, h = bh, s = bs }
+  D.X = X
   make_pics()
   st = {
     screen = opts.screen, game_view = opts.game, rows = {}, fly = {}, alpha = 0, hv = 0, read_at = 0,
-    input_at = -1e9, y_now = CLOSED, y_base = CLOSED, gclock = 0, composed = 0, made = 0,
-    made_ms = 0, acts = 0, self_call = false, base_shown = false,
+    input_at = -1e9, y_now = CLOSED_Y, y_base = CLOSED_Y, gclock = 0, composed = 0, made = 0,
+    made_ms = 0, acts = 0, self_call = false, base_shown = false, full = 0, mix = REST,
   }
   for _, k in ipairs(ROWS) do
     st.rows[k] = { k = k }
@@ -1235,12 +1291,16 @@ function D.debug()
   end
   local now = rq.time_ms()
   local out = {
-    on = true, alpha = st.alpha, hv = st.hv, y = st.y_now, y_base = st.y_base, shown_on = st.base_shown,
+    on = true, hidden = HIDDEN, alpha = st.alpha, hv = st.hv, y = st.y_now, y_base = st.y_base, shown_on = st.base_shown,
     composed = st.composed, made = st.made, made_ms = st.made_ms, all_made = st.all_made,
     acts = st.acts, input_age = now - st.input_at, pending = st.pend_at and now - st.pend_at or nil,
     rising = st.rising, shown = st.shown and copy(st.shown), game = st.game and copy(st.game),
     base = sprite_info(st.base), fill = sprite_info(st.fill), pct = sprite_info(st.pct), rows = {},
     fly = {},
+    -- the layout's (0.11.0): the box read at start, its half of the screen, its opacity at rest and
+    -- that opacity's share now (rest_alpha to 1)
+    box = { x = BOX.x, y = BOX.y, w = BOX.w, h = BOX.h, s = BOX.s }, side = { SIDE_H, SIDE_V },
+    rest_alpha = REST, mix = st.mix,
   }
   local act = st.act
   if act then
@@ -1346,6 +1406,8 @@ function D.bench(n)
   return (t1 - t0) * 1000 / n, (t2 - t1) * 1000 / reads
 end
 
+-- The design's sizes and places, at size 1 from the drawer's top; X its left on the screen now (set
+-- again at start from the layout).
 D.X, D.W, D.H, D.TOP, D.CLOSED, D.OPEN, D.HANDLE = X, W, H, TOP, CLOSED, OPEN, HANDLE
 D.FLIGHTS, D.FLY, D.REVEAL, D.HIT_X = FLIGHTS, FLY, REVEAL, HIT_X
 D.isolated = isolated   -- also the menu's (menu.lua)
