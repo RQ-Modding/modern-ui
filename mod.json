@@ -1,0 +1,9 @@
+{
+  "$schema": "https://rq-modding.github.io/rq-modding-docs/schemas/mod.schema.json",
+  "id": "modern-ui",
+  "name": "Modern UI",
+  "author": "Moru Zerinho6",
+  "version": "0.9.0",
+  "loader": "2.86.0",
+  "priority": 0
+}
