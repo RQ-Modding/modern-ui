@@ -3,6 +3,34 @@
 Each section is a version of the mod, the `version` in `mod.json`. The release workflow copies the
 section of a tagged version into the release notes.
 
+## 0.14.0 (not released)
+
+The other mods' buttons on the map, the balloon out of the cards, and a wide window past the map.
+- The tabs other mods add on a quest's map (such as Loot Preview's) are now square buttons left of
+  the menu's button, in its look, each with its icon. The mouse on one shows its name and legend. A
+  click runs it with the game's click sound. A tab its mod has turned off is greyed, says "Not now."
+  and plays the game's error sound. Loot Preview's tab no longer stands in the middle of the screen,
+  and it fades with the other pieces. The edit mode moves, sizes and hides the row as one piece, Mod
+  buttons.
+- A party member's line on the map comes out of the face on that member's card, a quarter of the way
+  down it (from its left side on the card at the right end). An alarmed line keeps the game's navy
+  frame. The balloon hides with the cards under another mod's window, and on a wide window a card
+  in a side keeps its balloon there.
+- Wide fights: on a wide window a fight's 3D fills the window's whole width, with the fight's
+  colour across it, and the game's bricks (the panel picture 10021) fill the sides under it down to
+  the window's foot, their gold line toward the game's picture and none along their top. On the
+  result screen after a win its blue goes on across the sides over the 3D, the bricks under it. The
+  setting "Wide fights", on by default.
+- Every screen that stays 4:3 on a wide window (the title, the town, the menus, the scenes, a fight
+  with "Wide fights" off, the vault over a map) has the same bricks at its sides, top to bottom,
+  instead of black. The setting "Bricks at the sides", on by default.
+- The question to abandon a quest with items in the quest storage keeps the wide window: the map
+  under it and the storage's leaves going on into the sides.
+- The Config page fits in Config's box again (it ran over Return to game with the new setting):
+  each setting's note is one line, and Reset, Edit layout and its line are side by side.
+- Needs RQ MOD 2.88.0, for the balloon drawn in a side, the tabs hidden from the game's panel and
+  their icons and legends.
+
 ## 0.13.0 (not released)
 
 An edit mode for the HUD: move, size, fade and hide each piece where it stands.

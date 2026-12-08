@@ -25,7 +25,7 @@ local ANCHOR = {
 }
 L.ANCHOR = ANCHOR
 
-L.PIECES = { "cards", "drawer", "party", "map", "encounter", "magnum", "menu" }
+L.PIECES = { "cards", "drawer", "party", "map", "encounter", "magnum", "menu", "tabs" }
 
 -- Each piece's box at size 1, in game units at 4:3 (the 0.10.0 places): what its anchor and offset
 -- place, and what the edit mode outlines.
@@ -38,6 +38,7 @@ L.PIECES = { "cards", "drawer", "party", "map", "encounter", "magnum", "menu" }
 -- * (cards: wide, their row's width their own too, w, so the steps between them grow.)
 -- * magnum: the bar, 12 by 198;
 -- * menu: its button, 34 square.
+-- * tabs (0.14.0): the other mods' buttons on the map, four of 34 square, 6 apart.
 local BOX = {
   cards = { w = 4 * 202.8 + 240 * 0.82, h = 32 + 80 * 0.82 },
   drawer = { w = 300, h = 183 },
@@ -46,6 +47,7 @@ local BOX = {
   encounter = { w = 230, h = 34 },
   magnum = { w = 12, h = 198 },
   menu = { w = 34, h = 34 },
+  tabs = { w = 4 * 34 + 3 * 6, h = 34 },
 }
 L.BOX = BOX
 
@@ -54,7 +56,7 @@ L.BOX = BOX
 -- flipped when it is composed).
 L.MOVES = {
   cards = "any", drawer = "top", party = "left", map = "any", encounter = "any", magnum = "right",
-  menu = "any",
+  menu = "any", tabs = "any",
 }
 
 L.SIZE_MIN, L.SIZE_MAX = 0.75, 1.5
@@ -88,6 +90,7 @@ local DEFAULTS = {
     encounter = entry("tl", 12, 6, { w = 230 }),
     magnum = entry("tr", 0, 100),
     menu = entry("tr", -73, 12),
+    tabs = entry("tr", -113, 12),
   },
   wide = {
     cards = entry("b", 0, -6, { size = CARDS_WIDE, w = 4 * 267.5 / CARDS_WIDE + 240 * 0.82 }),
@@ -97,6 +100,7 @@ local DEFAULTS = {
     encounter = entry("tl", 12, 6, { w = 300 }),
     magnum = entry("tr", 0, 100),
     menu = entry("tr", -73, 12),
+    tabs = entry("tr", -113, 12),
   },
 }
 
@@ -515,6 +519,7 @@ function L.preset(id)
     lay.encounter.a, lay.encounter.dx, lay.encounter.dy = "tl", m, m
     lay.map.a, lay.map.dx, lay.map.dy = "tr", -m, m
     lay.menu.a, lay.menu.dx, lay.menu.dy = "tr", -(m + mw + 6), m
+    lay.tabs.a, lay.tabs.dx, lay.tabs.dy = "tr", -(m + mw + 6 + (BOX.menu.w + 6) * k), m
     lay.magnum.dy = m + mw + 26
     lay.cards.a, lay.cards.dx, lay.cards.dy = "b", 0, 0
     lay.party.dy = -(BOX.cards.h * lay.cards.size + 14)
@@ -522,6 +527,7 @@ function L.preset(id)
     lay.encounter.a, lay.encounter.dx, lay.encounter.dy = "tl", 0, 0
     lay.map.a, lay.map.dx, lay.map.dy = "tr", 0, 0
     lay.menu.a, lay.menu.dx, lay.menu.dy = "tr", 0, BOX.map.h + 6
+    lay.tabs.a, lay.tabs.dx, lay.tabs.dy = "tr", -(BOX.menu.w + 6), BOX.map.h + 6
     lay.magnum.dy = (F.h - BOX.magnum.h) / 2
     lay.party.dy = -(F.h - BOX.party.h) / 2
     lay.cards.a, lay.cards.dx, lay.cards.dy = "b", 0, 0

@@ -44,10 +44,10 @@ local KEY = "modern-ui:edit-"
 
 local NAME = {
   encounter = "Encounter bar", drawer = "Quest drawer", menu = "Menu button", map = "Area map",
-  magnum = "Magnum", cards = "Party cards", party = "PARTY tab",
+  magnum = "Magnum", cards = "Party cards", party = "PARTY tab", tabs = "Mod buttons",
 }
 -- Tab's order, round the screen from the top left
-local ORDER = { "encounter", "drawer", "menu", "map", "magnum", "cards", "party" }
+local ORDER = { "encounter", "drawer", "tabs", "menu", "map", "magnum", "cards", "party" }
 local RULE = {
   drawer = "Moves along the top edge only.",
   party = "Moves up and down its edge only.",
@@ -57,10 +57,11 @@ local RULE = {
 local HIDDEN = {
   menu = "Hidden. Esc still opens the menu.",
   magnum = "Hidden. Its storage-full warning hides too.",
+  tabs = "Hidden. The other mods' map buttons are gone too.",
 }
 local ZONE = {
   encounter = "Legend", drawer = "Drawer, open", menu = "Menu card", map = "Area map, open",
-  magnum = "Legend", cards = "Card panel", party = "PARTY tab, open",
+  magnum = "Legend", cards = "Card panel", party = "PARTY tab, open", tabs = "Legend",
 }
 
 -- ---- Colours and text ----
@@ -354,6 +355,9 @@ local function zone_of(name)
   elseif name == "magnum" then
     local w, h = 212 * s, 86 * s
     return at(w, h, right and b.x - w - 4 or b.x + b.w + 4, b.y + b.h - h)
+  elseif name == "tabs" then
+    local w, h = 224 * s, 64 * s
+    return at(w, h, right and b.x - w or b.x + b.w, b.y + b.h / 2 - 30 * s)
   else
     local w, h = 288 * s, 248 * s
     return at(w, h, right and b.x + b.w - w or b.x, low and b.y - h - 4 or b.y + b.h + 4)

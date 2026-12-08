@@ -638,7 +638,9 @@ On a window wider than 4:3 with "Drawn at the Window's Size" at Everything, Mode
 ## The edit mode (0.13.0)
 
 `edit.lua`, opened by the menu card's row Edit layout (agent `edit-layout`, under Trivia), or by
-the Edit layout button on Modern UI's Config page when Config was opened on a quest's map: that one
+the Edit layout button on Modern UI's Config page (agent `modern-ui-edit-layout`, beside Reset, one
+row so the page ends within Config's box at y 668, which does not scroll) when Config was opened on
+a quest's map: that one
 opens the edit mode once Config shuts and the map is walked again (`rq.dungeon.exploring()`, the
 footer's mode not 18 or 19, no piece holding the modal). It edits the layout of the window's shape
 at hand.
@@ -671,7 +673,7 @@ at hand.
   sizes it from its anchor by steps of 5% (its outline alone while held, the piece at the release),
   the wheel too (over a piece, else the picked one). Agents: `edit-piece-<name>`, `edit-handle`.
 - **Keys**: Tab and Shift+Tab, Page Down and Page Up the pieces in the order encounter, drawer,
-  menu, map, magnum, cards, party. The arrows 1 unit (Shift: 10), held repeating after 350 ms every
+  tabs (the mod buttons, 0.14.0), menu, map, magnum, cards, party. The arrows 1 unit (Shift: 10), held repeating after 350 ms every
   50 ms. The numpad's + and - (RQ MOD reads no key past 0x92, so not the main ones) the size by 5%.
   O the opacity 10% less, from 30% back to 100%. H hide or show. Enter done (not while the left
   button is down, as an agent's press holds both). Esc cancel. The keys still down when it shuts
@@ -692,6 +694,53 @@ at hand.
   `frames`, `pad`, `warn`, `sprites`, and shut `last` (`keep`, `changes`, `shape`).
   `modern_ui.edit.bench(n)` an update's cost in µs. `modern_ui.layout.kept(shape)` and
   `set_kept(shape, line)` the kept lines.
+
+## The mod buttons, the balloon and the wide screens (0.14.0)
+
+Needs RQ MOD 2.88.0.
+- **The mod buttons** (`tabs.lua`, the layout's piece `tabs`, "Mod buttons" in the edit mode): while
+  Modern UI is on, `rq.gamebutton.hide("map", true)` hides the game's tabs of the group `"map"`
+  (still made, no agent control), and up to four of `rq.gamebutton.groups()`' map entries that are
+  `shown` and `placed` with a `button`, read every 200 ms, are square buttons of 34 × 34, 6 apart,
+  from the box's end nearest the menu's button (at 4:3 the first at 877, 12, the second at 837). Each
+  is the marble square with the entry's icon fitted in 24, greyed (and dimmed) when not `enabled`.
+  The mouse on one: a gold glow and, after 500 ms, its legend left of it (the label, the tip's lines,
+  "Not now." when greyed) in the navy frame with a tail. A click hands the entry's button to the
+  map's loop through an after hook on `T_Map@checkKey`, so RQ MOD runs its `on_click` with the
+  game's click sound, or the error sound when greyed. Enter over a button is kept from the map.
+  Agents: each button under its entry's id (`loot-preview.previews`). Off, or hidden by the layout:
+  the game's tabs back when Modern UI turns off.
+- **The balloon** (`balloon.lua`): after `T_MapMessage@showFrame` (`迷宮台詞_表示`), the game's
+  frame (`g_sMapMessage.m_sFrame`) is set again and moved so its tail's tip (x 0 or 269, y 56.5 of
+  its 270 × 80) is on the speaker's portrait on its card (`cards.portrait(rank)`), a quarter down
+  it: on its right edge with the frames 1 and 3, or on its left edge with 2 and 4 when the frame
+  would leave the screen past it (the card at the right end). The tense lines keep the navy frames
+  (3 and 4). While the cards fade (under another mod's page, a dialog) the frame is hidden by
+  `T_BattleMessageFrame@setShow` and shown again with them. On a wide window its sprites (the frame
+  and its text lines) are named in the wide frame's `free`, so a card in a band keeps its balloon
+  there. `modern_ui.balloon.debug()` gives `places`, `hides`, `hid`, `last` (`rank`, `frame`, `x`,
+  `y`, `tip_x`, `tip_y`, `portrait`) and `sprites`.
+- **The wide screens** (`init.lua`, `bands.lua`): besides the map, the wide frame is asked in a fight
+  (`CBattleMode@IsCreated`) while "Wide fights" is on and under the quest storage screen
+  (`rq.ui.quest_storage()` not nil, also Abandon's question with items, CG 11319). On every other
+  screen (the title, the hub, the menus, the scenes, a fight with "Wide fights" off, a screen over
+  the map) it is asked as kind "screen" while "Bricks at the sides" is on, its bands fading over
+  2 s when a transition stops the frame (the game's fades dim them only).
+  In a fight the fight background's colour (`g_sBattleBackground.m_spColor`) is named in `stretch`.
+  The bands (z 290) are two sprites made at their first showing and made again when the game takes
+  them away (the title removes every mod's sprite): in a fight from y 378 (the fight's 3D above) down,
+  on the 4:3 screens the whole height, CG 10021's bricks with its gold line toward the game's picture
+  from its first whole course (row 19, no line along the top), its bricks repeated past the panel's
+  foot (from its mortar row
+  753 back to 465, the same bond) down to the band's foot. On the result screen after a win
+  (`g_sBattleResult.m_spBase` made, kind "result") the bands the whole height: CG 10300's first or
+  last 12 columns (its blue with no text or line) repeated across from y 0 to 378, the bricks under
+  it. Under the storage screen the leaves of CG 11320's left part (its clean 0 to 474) at the same
+  alpha. `modern_ui.bands.debug()` gives `kind`, `shows`,
+  `composed` and `sprites` (`left`, `right`). `modern_ui.wide()` also gives `kind` ("map", "fight",
+  "result", "storage", "screen"), `fight`, `result`, `cover_cg`, `fight_tint`, `tint_asked`, `fights_on` and
+  `borders_on`. `modern_ui.set_option(key, on)` sets "wide_fights" or "borders" for the session
+  (nil gives the setting back).
 
 ## Tested in the game
 
@@ -868,8 +917,8 @@ The scenario `modern-ui-wide` (0.12.0), on quest 126's map with the area's objec
 shown, the layout's shape and frame, each piece at the wide default's place and started there, the
 menu's card inside the frame, the walk and wheel boxes over it. With the camera held near the party
 a click on the floor in the left band walking there and the walk button held toward the right band
-walking that way, the wheel in the left band zooming. A dialog over the map keeping the frame. The
-vault and a fight letting it go with the layout kept, and the map after each asking again. "Wide
+walking that way, the wheel in the left band zooming. A dialog over the map keeping the frame. With
+"Wide fights" and "Bricks at the sides" held off, the vault and a fight letting it go with the layout kept, and the map after each asking again. "Wide
 exploration" off putting the 4:3 places back and on again. Costs with VSync off. 1024 × 768 again
 (84 checks). Shots of the map, the menu's card open, the dialog and the fight at 1920 × 1080.
 
@@ -888,6 +937,27 @@ Spread and Minimal (every piece at its box, Minimal's two started hidden with th
 bar still hidden), a move making it Custom, Reset all. Costs at rest and drawn again. Cancel and Esc
 putting the kept layout back and the map walking again, Enter and Done keeping it. The pad: RB and LB
 round the pieces, the card's keys the pad's, the D-pad moving the map and not the party, Y, X, LT
-larger and RT smaller, B cancelling. Config's Edit layout pressed on the Mods page and the edit mode
-open on the map once Config shuts. At 1280 × 720 the wide layout edited and kept apart from the 4:3
-one (152 checks). Shots of each, the wide one of the window.
+larger and RT smaller, B cancelling. Config's page ending within its box (y 668, Reset beside Edit
+layout), its Edit layout pressed on the Mods page and the edit mode open on the map once Config
+shuts. At 1280 × 720 the wide layout edited and kept apart from the 4:3 one (154 checks). Shots of each, the wide one of the window.
+
+The scenario `modern-ui-tabs` (0.14.0), on quest 126's map with the area's objects taken away and its
+random fights held, with a tab of the Lab's own greyed on demand: off, Loot Preview's tab the game's
+with its icon and tip listed and its agent. On, the group hidden with both tabs still made, the two
+buttons in order left of the menu's (877 and 837), their sprites and agents. The legend under the
+mouse, the greyed one's legend, its click handed to the map with the error sound and its
+`on_click` not run. Loot Preview's click with the click sound, its window holding the mouse and the
+buttons fading under it, back after Esc. Hidden by the layout and off again (the game's tabs back).
+A line from each rank: its frame (3 for a tense line, 2 for the card at the right end), the tail's
+tip on the portrait's edge a quarter down it, the frame's sprite there. Hidden under the Lab's page
+and back. At 1920 × 1080 the row at the wide place and a line from the first card in the left band,
+its sprites in the free list (64 checks). Shots of each.
+
+The scenario `modern-ui-bands` (0.14.0), on quest 126's map at 1920 × 1080: Abandon's question with
+two items in the quest storage keeping the frame with the leaves in both bands, then the map's
+again. A fight asking for the frame with its colour stretched and the bricks from y 378, the result screen
+after the win with its blue the whole height of the bands, the map's after it, and with "Wide fights" off the fight a 4:3 screen with the bricks the whole
+height. The title screen with the bricks the whole height, none with "Bricks at the sides" off, and
+the hub with them after it and under a scene's line. Back on a map, the mod buttons made again (53
+checks). Shots of the storage screen, the fight, the result screen, the fight with it off, the
+title, the hub and the scene.

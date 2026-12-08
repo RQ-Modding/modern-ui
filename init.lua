@@ -54,12 +54,15 @@ local GAME = { x = 8, y = 8, w = 800, h = 600 }
 
 local ain = rq.ain
 local cards = require("cards")
+local balloon = require("balloon")
+local bands = require("bands")
 local drawer = require("drawer")
 local party = require("party")
 local map = require("map")
 local encounter = require("encounter")
 local magnum = require("magnum")
 local menu = require("menu")
+local tabs = require("tabs")
 local trans = require("trans")
 local layout = require("layout")
 local edit = require("edit")
@@ -69,24 +72,32 @@ local required_at = rq.time_ms()
 -- The pieces in the order they start, each with what its start takes.
 local PIECES = {
   { name = "cards", mod = cards },
+  { name = "balloon", mod = balloon },
   { name = "drawer", mod = drawer, opts = true },
   { name = "party", mod = party },
   { name = "map", mod = map },
   { name = "encounter", mod = encounter },
   { name = "magnum", mod = magnum },
   { name = "menu", mod = menu, opts = true },
+  { name = "tabs", mod = tabs },
 }
 
-local page_draw = nil  -- the page's Edit layout button, below
+local page_draw = nil  -- the page's Reset and Edit layout buttons, below
 
+-- Each note one line and the buttons in one row, so the page stays within Config's box (it ends at
+-- y 668, over Return to game; the page does not scroll).
 local settings = rq.config.settings({
   title = "Modern UI",
+  reset = false,
   rows = {
     { kind = "checkbox", key = "on", label = "Modern UI on a quest's map", default = true,
       note = "Off: the game's own map screen, from the next area or at once on a map." },
     { kind = "checkbox", key = "wide", label = "Wide exploration", default = true,
-      note = { "On a window wider than 4:3, with Drawn at the Window's Size at Everything, a quest's map",
-        "fills the window's width while you explore. Fights, scenes and other screens stay 4:3." } },
+      note = "On a window wider than 4:3, with Drawn at the Window's Size at Everything, the map fills it." },
+    { kind = "checkbox", key = "wide_fights", label = "Wide fights", default = true,
+      note = "On the same window, a fight's 3D fills its width too, with the game's bricks under it." },
+    { kind = "checkbox", key = "borders", label = "Bricks at the sides", default = true,
+      note = "On the same window, the game's bricks beside the title, the town, the menus and the scenes." },
     { kind = "label", dim = true, text = "Move, size or hide the HUD's pieces with Edit layout, here or in the map's menu." },
     { kind = "label", dim = true, text = "Each window shape keeps its own layout." },
   },
@@ -225,13 +236,24 @@ local offs = nil      -- the hooks' removers while on
 -- Config, the save screens) and off the map, where the bands fade to black. The map's colour, laid over its 3D across the game's width, is widened with it.
 
 local WIDE_FADE = 250   -- the bands fade to black over this when it is let go, in ms
+local WALLS_FADE = 2000 -- the bricks' (kind "screen"): the game's fades between screens dim them only
 local MAX_ASPECT = 2.4  -- RQ MOD's default: the frame at most this wide for its height
 local LOOK_MS = 200     -- off the walk, what is over the map is looked at this often
 local PLAN_MS = 500     -- while the frame is not shown, the one the window gives read this often
 
 local wide = { asked = false, tint = nil, tint_read = false, look_at = 0, covered = false,
-  plan_at = 0, pl = nil, pr = nil, l = nil, r = nil }
+  plan_at = 0, pl = nil, pr = nil, l = nil, r = nil, scene_at = 0, fight = false,
+  kind = nil, cover_cg = nil, store_at = 0, storage = false }
 local wide_override = nil  -- a session's value (the Test Lab's); nil: the player's setting
+local option_override = {} -- the same for "wide_fights" and "borders" (0.14.0)
+
+local function option(key)
+  local v = option_override[key]
+  if v ~= nil then
+    return v
+  end
+  return settings.get(key) ~= false
+end
 
 local function wide_on()
   if wide_override ~= nil then
@@ -268,10 +290,25 @@ local function map_covered()
       seen = row.kind == "sprite" and row.no == sp
     elseif (row.kind == "part" or row.kind == "sprite" and row.no ~= base and row.no ~= wide.tint)
         and row.x <= 8 and row.y <= 8 and row.x + row.w >= 1016 and row.y + row.h >= 600 then
-      return true
+      return true, row.kind == "sprite" and row.cg or nil
     end
   end
   return not seen
+end
+
+-- The quest storage screen over the map (Abandon's question, or the storage alone): its leaves go on
+-- into the bands (0.14.0). Found by rq.ui.quest_storage, and by its CG where it covers the map.
+local STORAGE = { [11319] = true, [11320] = true }
+
+-- A fight shown: the fight's 3D made and not suspended (CBattleMode keeps its plugin between fights,
+-- suspended).
+local function fight_shown()
+  local ok, made = pcall(ain.method, { "g_sBattleMode" }, "CBattleMode@IsCreated")
+  if not (ok and yes(made)) then
+    return false
+  end
+  local ok2, held = pcall(ain.method, { "g_sBattleMode", "m_Plugin" }, "CReignPlugin@IsSuspend")
+  return ok2 and not yes(held)
 end
 
 -- The vault (18) and the status page (19) opened from the map set the footer's mode (C_StoreItem,
@@ -282,37 +319,88 @@ local function footer_away()
   return ok and (m == 18 or m == 19)
 end
 
+-- What the frame is asked for (0.14.0): "map" while exploring and under the map's own messages and
+-- dialogs, "storage" under the quest storage screen, "fight" and "result" (a fight's result screen)
+-- with Wide fights, "screen" with Bricks at the sides on every other screen (the title, the town, the
+-- menus, the scenes, a fight with Wide fights off, the vault and a picture over the map), nil for
+-- none (the map with Wide exploration off). A fight is looked at every LOOK_MS.
 local function wide_want()
-  if not offs or not wide_on() or not on_map() or not parts_active() then
-    return false
-  end
-  if footer_away() then
-    wide.covered, wide.look_at = true, 0
-    return false
-  end
-  if rq.dungeon.exploring() then
-    wide.covered, wide.look_at = false, 0
-    return true
+  if not offs then
+    return nil
   end
   local now = rq.time_ms()
+  if now >= wide.scene_at then
+    wide.scene_at = now + LOOK_MS
+    wide.fight = fight_shown()
+    wide.fight_tint = wide.fight and sprite_no({ "g_sBattleBackground", "m_spColor" }) or nil
+    -- the result screen after a win (T_BattleResult, CG 10300 at 0, 0), over the fight's field
+    wide.result = wide.fight and sprite_no({ "g_sBattleResult", "m_spBase" }) ~= nil
+  end
+  local walls = option("borders") and "screen" or nil
+  if wide.fight then
+    if option("wide_fights") then
+      return wide.result and "result" or "fight"
+    end
+    return walls
+  end
+  if not on_map() or not parts_active() then
+    return walls
+  end
+  local explore = wide_on()
+  if footer_away() then
+    wide.covered, wide.look_at = true, 0
+    return walls
+  end
+  -- the quest storage window over the map (the map reads as explored under it)
+  if now >= wide.store_at then
+    wide.store_at = now + LOOK_MS
+    local ok, qs = pcall(rq.ui.quest_storage)
+    wide.storage = ok and qs ~= nil
+  end
+  if wide.storage then
+    return explore and "storage" or walls
+  end
+  if rq.dungeon.exploring() then
+    wide.covered, wide.look_at, wide.cover_cg = false, 0, nil
+    return explore and "map" or nil
+  end
   if now >= wide.look_at then
     wide.look_at = now + LOOK_MS
-    wide.covered = map_covered()
+    wide.covered, wide.cover_cg = map_covered()
   end
-  return not wide.covered
+  if wide.covered then
+    return (explore and STORAGE[wide.cover_cg]) and "storage" or walls
+  end
+  return explore and "map" or nil
 end
 
-local function wide_ask(want)
+local function wide_ask(kind)
+  local want = kind ~= nil
   if want and not wide.tint_read then
     wide.tint, wide.tint_read = sprite_no({ "g_sMap", "m_spColor" }), true
     wide.asked = nil  -- asked again with it
   end
-  if want == wide.asked then
+  -- the map's balloon drawn through the bands where its card stands (0.14.0): asked again when its
+  -- sprites change
+  local free, fv = nil, 0
+  if kind == "map" then
+    free, fv = balloon.sprites()
+  end
+  -- the map's colour widened on the map and under its storage screen, a fight background's colour
+  -- (g_sBattleBackground's m_spColor, laid over the fight's 3D) in a fight
+  local tint = nil
+  if kind == "map" or kind == "storage" then
+    tint = wide.tint
+  elseif kind == "fight" or kind == "result" then
+    tint = wide.fight_tint
+  end
+  if want == wide.asked and kind == wide.kind and (not want or fv == wide.free_v and tint == wide.tint_asked) then
     return
   end
-  wide.asked = want
+  wide.asked, wide.kind, wide.free_v, wide.tint_asked = want, kind, fv, tint
   if want then
-    rq.ui.set_wide(true, { fade = WIDE_FADE, stretch = wide.tint and { wide.tint } or nil })
+    rq.ui.set_wide(true, { fade = kind == "screen" and WALLS_FADE or WIDE_FADE, stretch = tint and { tint } or nil,
+      free = free and #free > 0 and free or nil })
   else
     rq.ui.set_wide(false, { fade = WIDE_FADE })
   end
@@ -378,7 +466,19 @@ local function frame_box()
 end
 
 local function wide_update()
-  wide_ask(wide_want())
+  local kind = wide_want()
+  wide_ask(kind)
+  -- the bands' bricks or leaves while the frame shows (0.14.0)
+  if kind == "fight" or kind == "result" or kind == "screen" or kind == "storage" then
+    local w = rq.ui.wide()
+    if w.shown then
+      bands.show(kind, w.left, w.right)
+    else
+      bands.show(nil)
+    end
+  else
+    bands.show(nil)
+  end
   local l, r = frame_bands()
   if l == wide.l and r == wide.r then
     return
@@ -412,6 +512,9 @@ local function apply()
   end
   -- The frame first, while no piece runs: they start at their places for the window's shape.
   wide.tint_read, wide.asked, wide.l, wide.r, wide.plan_at = false, false, nil, nil, 0
+  wide.kind, wide.scene_at, wide.fight, wide.result = nil, 0, false, false
+  wide.store_at, wide.storage = 0, false
+  bands.start()
   local ok, l, r = pcall(planned)
   if ok and l and wide_on() then
     wide.l, wide.r = round3(l), round3(r)
@@ -468,10 +571,11 @@ local function unapply()
     p.mod.stop()
   end
   trans.stop()
+  bands.stop()
   if wide.asked then
     rq.ui.set_wide(false, { fade = WIDE_FADE })
   end
-  wide.asked, wide.l, wide.r = false, nil, nil
+  wide.asked, wide.l, wide.r, wide.kind = false, nil, nil, nil
   layout.set_frame(0, 0, 1024, 768, "43")
   colour_size(GAME)
   if on_map() then
@@ -503,13 +607,19 @@ local edit_asked = false
 
 page_draw = function(ui)
   local can = offs ~= nil and on_map()
-  if ui.button("Edit layout", { id = "modern-ui-edit-layout", disabled = not can }) and can then
-    edit_asked = true
-    rq.log("modern-ui: the edit mode asked for from Config")
-  end
-  local text = not can and "Open Config from the menu on a quest's map to use it."
-    or edit_asked and "It opens when you close Config." or "Opens on the map when you close Config."
-  ui.label(text, { dim = true })
+  ui.space(0, 4)
+  ui.row({ gap = 12, h = 40, align = "center" }, function()
+    if ui.button("Reset", { id = "reset", tip = "Puts every setting on this page back to its default." }) then
+      settings.reset()
+    end
+    if ui.button("Edit layout", { id = "modern-ui-edit-layout", disabled = not can }) and can then
+      edit_asked = true
+      rq.log("modern-ui: the edit mode asked for from Config")
+    end
+    local text = not can and "Open Config from a quest's map to use it."
+      or edit_asked and "It opens when you close Config." or "Opens on the map when you close Config."
+    ui.label(text, { dim = true })
+  end)
 end
 
 local function asked_frame()
@@ -575,11 +685,20 @@ function M.set_wide_enabled(on, save)
   end
 end
 
+---Turns "Wide fights" or "Bricks at the sides" on or off for this session (the Test Lab's
+---switch), the player's setting untouched; nil gives the setting back. `key` "wide_fights" or
+---"borders" (0.14.0).
+function M.set_option(key, on)
+  option_override[key] = on
+end
+
 ---The wide frame as Modern UI sees it: whether it asks, the bands its frame has (nil at 4:3) and
 ---whether the map is out of sight.
 function M.wide()
   return { asked = wide.asked == true, left = wide.l, right = wide.r, covered = wide.covered,
-    tint = wide.tint, on = wide_on() }
+    tint = wide.tint, on = wide_on(), kind = wide.kind, fight = wide.fight, result = wide.result,
+    cover_cg = wide.cover_cg, fight_tint = wide.fight_tint, tint_asked = wide.tint_asked,
+    fights_on = option("wide_fights"), borders_on = option("borders") }
 end
 
 ---Whether it is wanted on (the session's value, else the player's setting).
@@ -596,12 +715,15 @@ M.SCREEN, M.GAME = SCREEN, GAME
 M.wide_update = wide_update   -- for the Test Lab's costs
 M.settings = settings
 M.cards = cards
+M.balloon = balloon
+M.bands = bands
 M.drawer = drawer
 M.party = party
 M.map = map
 M.encounter = encounter
 M.magnum = magnum
 M.menu = menu
+M.tabs = tabs
 M.modal = require("modal")
 M.trans = trans
 M.layout = layout

@@ -1637,6 +1637,17 @@ function C.scale()
   return SS
 end
 
+---Where a rank's portrait is on the screen (x, y, w, h), at its card's place at rest, and the cards'
+---fade (0 hidden to 1 shown), for the map's balloon (0.14.0). nil while the cards are off or hidden
+---by the layout.
+function C.portrait(rank)
+  if not st or HIDDEN or math.type(rank) ~= "integer" or rank < 1 or rank > 5 then
+    return nil
+  end
+  local x, y = card_origin(rank)
+  return x + 3 * SS, y + 3 * SS, 72 * SS, 72 * SS, st.alpha
+end
+
 ---A place's body (x, y, w, h), for the Test Lab's drags: where a card or an empty place is. While
 ---the cards are off, where the layout puts it now.
 function C.place_box(rank)
