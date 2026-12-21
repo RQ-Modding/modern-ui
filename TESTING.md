@@ -4,8 +4,8 @@ For people and agents who test the mod in the game. Read it before you play a qu
 Assume nothing about the mod when it is not installed: check `logs\rqmod.log` for
 `Loading modern-ui` and the line `modern-ui: on` (or `modern-ui: off` when its setting is off).
 
-This is a prototype (0.13.0): the 3D over the whole screen, the party's cards, the quest drawer, the
-PARTY tab, the area map, the encounter bar, the Magnum bar and the menu, the map across a wide
+What it has (1.0.0): the 3D over the whole screen, the party's cards, the quest drawer, the
+PARTY tab, the area map, the encounter bar, the Magnum bar, the menu and the other mods' buttons, the map across a wide
 window while exploring, and an edit mode for the pieces' layout.
 
 ## What it adds

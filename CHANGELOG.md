@@ -3,6 +3,13 @@
 Each section is a version of the mod, the `version` in `mod.json`. The release workflow copies the
 section of a tagged version into the release notes.
 
+## 1.0.0
+
+The first public release, beside RQ MOD 2.91.3: the modern exploration HUD on a quest's map, the
+3D over the whole screen with the party's cards, the quest drawer, the PARTY tab, the area map, the
+encounter bar, the Magnum bar, the menu and the other mods' buttons round it, and the wide window.
+The 0.x versions below were not released.
+
 ## 0.14.0 (not released)
 
 The other mods' buttons on the map, the balloon out of the cards, and a wide window past the map.

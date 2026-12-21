@@ -3,7 +3,7 @@
 A modern exploration HUD for Rance Quest Magnum on a quest's map: the 3D over the whole screen and
 the game's panels made into lighter pieces round it, in the game's own style.
 
-**A prototype, not released yet.** The 3D fills the screen, and the party's cards, the quest
+The 3D fills the screen, and the party's cards, the quest
 drawer, the PARTY tab, the area map, the encounter bar, the Magnum bar, the menu and the other mods'
 buttons are new, in the place of the game's panel and footer.
 
