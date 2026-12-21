@@ -1,5 +1,8 @@
 # Modern UI
 
+<img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/4739b44b-a9b1-4c81-97e5-667ba557ebb8" />
+<img width="1920" height="1032" alt="image" src="https://github.com/user-attachments/assets/656ee874-1c76-4e41-bbfb-47f0e28465db" />
+
 A modern exploration HUD for Rance Quest Magnum on a quest's map: the 3D over the whole screen and
 the game's panels made into lighter pieces round it, in the game's own style.
 
