@@ -93,7 +93,12 @@ from the menu on a quest's map, press it, then close Config. The edit mode opens
 
 ## Install
 
-Needs RQ MOD 2.88.0 or newer. Put the `modern-ui` folder in the game's `mods` folder.
+Needs [RQ MOD](https://github.com/RQ-Modding/RQ-Mod) with loader **2.88.0** or newer. Put the `modern-ui` folder in the game's `mods` folder.
+
+## Credits
+
+`pics/clear.png` is one clear pixel, made for this mod (it hides a picture of the game's where
+the HUD needs none), under the mod's MIT license.
 
 ## License
 
